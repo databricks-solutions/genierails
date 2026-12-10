@@ -57,13 +57,14 @@ jobs:
       - name: Run validation tests
         run: cd shared && bash test.sh --skip-tf
 
-  # SECURITY: Every secret used by the integration jobs MUST exist only as an
-  # `integration` environment secret. Delete any repository-level copies;
-  # otherwise PR code can remove this environment gate and access them.
+  # SECURITY: Every secret used by the integration jobs MUST exist only in the
+  # `integration` and `integration-nightly` environments. Delete repository-level
+  # copies; otherwise PR code can remove the environment gate and access them.
   integration-tests-aws:
     name: Integration Tests (AWS)
     runs-on: ubuntu-latest
-    environment: integration
+    timeout-minutes: 90
+    environment: ${{ github.event_name == 'schedule' && 'integration-nightly' || 'integration' }}
     if: contains(github.event.pull_request.labels.*.name, 'run-integration') || github.event_name == 'schedule'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -120,7 +121,8 @@ jobs:
   integration-tests-azure:
     name: Integration Tests (Azure)
     runs-on: ubuntu-latest
-    environment: integration
+    timeout-minutes: 90
+    environment: ${{ github.event_name == 'schedule' && 'integration-nightly' || 'integration' }}
     if: contains(github.event.pull_request.labels.*.name, 'run-integration') || github.event_name == 'schedule'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
