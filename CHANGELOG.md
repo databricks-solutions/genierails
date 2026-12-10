@@ -309,6 +309,8 @@ Expanded APJ country overlays.
   covers Azure alongside AWS. Run the full walkthrough (provision, generate,
   apply, promote, teardown) from `cd azure/` with `account-admin.azure.env`
   credentials. See [`shared/examples/legacy/aus_bank_demo/`](shared/examples/legacy/aus_bank_demo/).
+  *Not in the v1.3.0 release notes; source: the Azure changelog entry added in
+  commit `a0b7327` (in `v1.2.0..v1.3.0`).*
 
 ### Changed
 
@@ -384,6 +386,11 @@ Genie API Partner AI workaround and CI resilience.
 
 Full ABAC governance with parallel test infrastructure: 15/15 integration
 scenarios passing on both AWS and Azure.
+
+*Not in the v1.0.0 release notes: the **Azure support** entry (the Azure
+changelog's 0.1.0) and the two `genie_only` entries (the AWS changelog's
+Unreleased section) come from the per-cloud changelogs as of `v1.0.0`, added in
+commit `b7351cc`.*
 
 ### Added
 
