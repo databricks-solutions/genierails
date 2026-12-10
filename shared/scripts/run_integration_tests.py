@@ -125,8 +125,10 @@ from typing import Callable
 
 try:
     from .auth_tfvars import write_auth_tfvars
+    from .cloud_providers._ansi import _warn
 except ImportError:  # run directly as scripts/run_integration_tests.py
     from auth_tfvars import write_auth_tfvars
+    from cloud_providers._ansi import _warn
 from warehouse_utils import select_warehouse
 
 # Force line-buffered stdout so that print() and subprocess output appear
@@ -628,10 +630,6 @@ def _bold(s: str)  -> str:  return f"\033[1m{s}\033[0m"
 def _yellow(s: str)-> str:  return f"\033[33m{s}\033[0m"
 
 
-def _warn(msg: str) -> None:
-    print(f"  {_yellow('WARN')} {msg}")
-
-
 def _banner(title: str, width: int = 64) -> None:
     print()
     print("=" * width)
@@ -950,7 +948,7 @@ def _copy_auth(src_env: str, dest_env: str) -> None:
     """Copy auth.auto.tfvars from src_env to dest_env."""
     src  = ENVS_DIR / src_env / "auth.auto.tfvars"
     dest = ENVS_DIR / dest_env / "auth.auto.tfvars"
-    shutil.copy2(src, dest)
+    write_auth_tfvars(dest, content=src.read_text(), force=True)
 
 
 # ---------------------------------------------------------------------------

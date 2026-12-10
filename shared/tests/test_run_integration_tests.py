@@ -1,3 +1,4 @@
+import stat
 import sys
 from pathlib import Path
 
@@ -29,6 +30,21 @@ def test_multi_env_warehouse_fallback_warns_without_name_error(tmp_path, monkeyp
 
     runner.scenario_multi_env(Path("auth.auto.tfvars"), "", keep_data=True)
 
-    output = capsys.readouterr().out
-    assert "WARN" in output
+    output = capsys.readouterr().err
     assert "Could not discover warehouse ID" in output
+
+
+def test_copy_auth_writes_owner_only_from_loose_source(tmp_path, monkeypatch):
+    envs = tmp_path / "envs"
+    source = envs / "dev" / "auth.auto.tfvars"
+    destination = envs / "bu2" / "auth.auto.tfvars"
+    source.parent.mkdir(parents=True)
+    destination.parent.mkdir(parents=True)
+    source.write_text('databricks_client_secret = "secret"\n')
+    source.chmod(0o644)
+    monkeypatch.setattr(runner, "ENVS_DIR", envs)
+
+    runner._copy_auth("dev", "bu2")
+
+    assert destination.read_text() == source.read_text()
+    assert stat.S_IMODE(destination.stat().st_mode) == 0o600

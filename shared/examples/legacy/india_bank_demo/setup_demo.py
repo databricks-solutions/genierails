@@ -360,7 +360,7 @@ def cmd_provision(env_file: Path) -> None:
     ]:
         if src.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            write_auth_tfvars(dst, content=src.read_text(), force=True)
 
     # Create prod auth with prod workspace host
     # (same SP credentials, different workspace)
