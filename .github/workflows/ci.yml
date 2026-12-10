@@ -57,6 +57,9 @@ jobs:
       - name: Run validation tests
         run: cd shared && bash test.sh --skip-tf
 
+  # SECURITY: Every secret used by the integration jobs MUST exist only as an
+  # `integration` environment secret. Delete any repository-level copies;
+  # otherwise PR code can remove this environment gate and access them.
   integration-tests-aws:
     name: Integration Tests (AWS)
     runs-on: ubuntu-latest
