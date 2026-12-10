@@ -4,6 +4,7 @@ All tests run without any Databricks, LLM, or Terraform dependency.
 Each test writes a minimal .tfvars snippet to a temp file, calls the
 relevant autofix function, and asserts the expected outcome.
 """
+import argparse
 import re
 import sys
 import inspect
@@ -1274,13 +1275,43 @@ class TestDatabricksModelCompatibility:
             generate_abac.call_databricks("prompt", "databricks-claude-sonnet-5")
 
 
-def test_model_override_precedence(monkeypatch):
-    monkeypatch.delenv(generate_abac.MODEL_ENV_VAR, raising=False)
-    assert generate_abac.resolve_model("databricks") == generate_abac.DEFAULT_MODELS["databricks"]
+@pytest.mark.parametrize("provider", ["databricks", "anthropic", "openai"])
+def test_each_provider_uses_its_default(provider):
+    assert (
+        generate_abac.resolve_model(provider, environ={})
+        == generate_abac.DEFAULT_MODELS[provider]
+    )
 
-    monkeypatch.setenv(generate_abac.MODEL_ENV_VAR, "env-model")
-    assert generate_abac.resolve_model("databricks") == "env-model"
-    assert generate_abac.resolve_model("databricks", "cli-model") == "cli-model"
+
+def test_model_overrides_are_provider_scoped_and_empty_values_fall_through():
+    env = {
+        "MODEL_ENDPOINT": "databricks-model",
+        "GENIERAILS_ANTHROPIC_MODEL": "anthropic-model",
+        "GENIERAILS_OPENAI_MODEL": "openai-model",
+    }
+    assert generate_abac.resolve_model("databricks", environ=env) == "databricks-model"
+    assert generate_abac.resolve_model("anthropic", environ=env) == "anthropic-model"
+    assert generate_abac.resolve_model("openai", environ=env) == "openai-model"
+    assert generate_abac.resolve_model(
+        "anthropic", environ={"MODEL_ENDPOINT": "wrong"}
+    ) == generate_abac.DEFAULT_MODELS["anthropic"]
+    assert generate_abac.resolve_model(
+        "openai", environ={"MODEL_ENDPOINT": "wrong"}
+    ) == generate_abac.DEFAULT_MODELS["openai"]
+    assert generate_abac.resolve_model(
+        "databricks", "", {"MODEL_ENDPOINT": ""}
+    ) == generate_abac.DEFAULT_MODELS["databricks"]
+
+
+def test_cli_model_from_main_argparse_takes_precedence():
+    parser = argparse.ArgumentParser()
+    generate_abac.add_model_arguments(parser)
+    args = parser.parse_args(["--provider", "anthropic", "--model", "cli-model"])
+    assert generate_abac.resolve_model(
+        args.provider,
+        args.model,
+        {"GENIERAILS_ANTHROPIC_MODEL": "env-model"},
+    ) == "cli-model"
 
 
 class TestExtractCodeBlocks:

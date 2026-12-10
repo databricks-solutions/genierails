@@ -27,18 +27,31 @@ make generate GENERATE_ARGS='--groups "Finance_Analyst,Clinical_Staff"'
 
 ### Model selection
 
-Generation uses a provider-specific model default. Override it for one run with
-`--model`, or set the existing `MODEL_ENDPOINT` variable; the CLI flag takes precedence over the
-environment variable:
+Generation resolves the model in this order:
+
+| Provider | Precedence (highest first) |
+|----------|----------------------------|
+| Databricks | `--model` → `MODEL_ENDPOINT` → built-in Databricks default |
+| Anthropic | `--model` → `GENIERAILS_ANTHROPIC_MODEL` → built-in Anthropic default |
+| OpenAI | `--model` → `GENIERAILS_OPENAI_MODEL` → built-in OpenAI default |
+
+`MODEL_ENDPOINT` is Databricks-only; Anthropic and OpenAI ignore it. Empty
+environment variables are treated as unset.
 
 ```bash
 make generate GENERATE_ARGS='--model <model-or-endpoint-name>'
 MODEL_ENDPOINT=<model-or-endpoint-name> make generate
+GENIERAILS_ANTHROPIC_MODEL=<model-name> make generate GENERATE_ARGS='--provider anthropic'
 python ../../generate_abac.py --provider anthropic --model <anthropic-model-name>
 ```
 
 For the default `databricks` provider, use a Databricks Foundation Model API
-endpoint name available in your workspace.
+endpoint name available in your workspace. A variable already exported in the
+shell is forwarded by `make`. The `generate` recipe also explicitly exports its
+`MODEL_ENDPOINT` Make variable, so both `MODEL_ENDPOINT=name make generate` and
+`make generate MODEL_ENDPOINT=name` work. Provider-specific variables exported
+by the shell are inherited; `--model` through `GENERATE_ARGS` is the most
+explicit one-run override.
 
 ## IdP-Synced Groups (default)
 

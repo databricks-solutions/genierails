@@ -1,4 +1,5 @@
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -33,10 +34,22 @@ from scripts.bootstrap_sp import (
     parser,
 )
 from scripts.auth_tfvars import ensure_template
+from model_defaults import DEFAULT_MODELS
 
 
 ROOT = Path(__file__).parents[2]
 SHARED_ROOT = ROOT / "shared"
+
+
+def test_model_endpoint_defaults_stay_synchronized():
+    assert (
+        Config.__dataclass_fields__["model_endpoint"].default
+        == DEFAULT_MODELS["databricks"]
+    )
+    makefile = (SHARED_ROOT / "Makefile.shared").read_text()
+    match = re.search(r"^MODEL_ENDPOINT \?= (\S+)$", makefile, re.M)
+    assert match and match.group(1) == DEFAULT_MODELS["databricks"]
+    assert "generate: export MODEL_ENDPOINT" in makefile
 
 
 def _fake(*, existing=False, existing_secrets=True, roles=()):

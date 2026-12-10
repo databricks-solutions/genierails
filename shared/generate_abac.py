@@ -49,8 +49,10 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
+from model_defaults import DEFAULT_MODELS, MODEL_ENV_VARS
 from tag_vocabulary import REGISTRY
 from access_tier_groups import (
     SETTING as ACCESS_TIER_GROUPS_SETTING,
@@ -112,15 +114,6 @@ WORK_DIR = Path.cwd()
 PROMPT_TEMPLATE_PATH = SCRIPT_DIR / "ABAC_PROMPT.md"
 DEFAULT_AUTH_FILE = WORK_DIR / "auth.auto.tfvars"
 DEFAULT_ENV_FILE = WORK_DIR / "env.auto.tfvars"
-
-# Provider model defaults live here so model upgrades require one edit. Operators
-# can override the selected provider's default with --model or MODEL_ENDPOINT.
-DEFAULT_MODELS = {
-    "databricks": "databricks-claude-sonnet-4-6",
-    "anthropic": "claude-sonnet-4-20250514",
-    "openai": "gpt-4o",
-}
-MODEL_ENV_VAR = "MODEL_ENDPOINT"
 
 # Pip spec -> import name. python-hcl2 8.x changed its parse output and breaks
 # the access_tier_groups rewrite, so fresh installs stay on 7.x.
@@ -1693,9 +1686,30 @@ PROVIDERS = {
 }
 
 
-def resolve_model(provider: str, cli_model: str | None = None) -> str:
-    """Resolve CLI, environment, then provider-default model precedence."""
-    return cli_model or os.environ.get(MODEL_ENV_VAR) or DEFAULT_MODELS[provider]
+def resolve_model(
+    provider: str,
+    cli_model: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve CLI, provider-specific environment, then default precedence."""
+    env = os.environ if environ is None else environ
+    cli_value = (cli_model or "").strip()
+    env_value = env.get(MODEL_ENV_VARS[provider], "").strip()
+    return cli_value or env_value or DEFAULT_MODELS[provider]
+
+
+def add_model_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the provider and model arguments consumed by main()."""
+    parser.add_argument(
+        "--provider",
+        choices=list(PROVIDERS.keys()),
+        default="databricks",
+        help="LLM provider (default: databricks)",
+    )
+    parser.add_argument(
+        "--model",
+        help="Model name (overrides the selected provider's environment variable)",
+    )
 
 
 class Spinner:
@@ -7131,16 +7145,7 @@ def main():
         default=str(DEFAULT_AUTH_FILE),
         help="Path to auth tfvars file (default: auth.auto.tfvars)",
     )
-    parser.add_argument(
-        "--provider",
-        choices=list(PROVIDERS.keys()),
-        default="databricks",
-        help="LLM provider (default: databricks)",
-    )
-    parser.add_argument(
-        "--model",
-        help=f"Model name (overrides {MODEL_ENV_VAR}; otherwise defaults depend on provider)",
-    )
+    add_model_arguments(parser)
     parser.add_argument(
         "--ddl-dir",
         default="ddl",
