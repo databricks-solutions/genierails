@@ -39,11 +39,22 @@ REQUIRED_PACKAGES = {"databricks-sdk": "databricks.sdk"}
 
 
 def _ensure_packages():
-    """Refuse to run, naming shared/requirements.txt, if databricks-sdk is missing or too old."""
-    from scripts.dependencies import require
+    """Refuse to run, naming shared/requirements.txt, if databricks-sdk is missing or too old.
 
-    require(REQUIRED_PACKAGES)
-    require({"databricks-sdk (the installed one predates databricks.sdk.useragent)": "databricks.sdk.useragent"})
+    Inline rather than scripts/dependencies.require: Terraform runs this file on
+    its own, needing only its sibling SQL helpers. The message matches require()'s.
+    """
+    checks = {**REQUIRED_PACKAGES,
+              "databricks-sdk (the installed one predates databricks.sdk.useragent)": "databricks.sdk.useragent"}
+    for pip_name, import_name in checks.items():
+        try:
+            __import__(import_name)
+        except ImportError:
+            requirements = Path(__file__).resolve().parent / "requirements.txt"
+            raise SystemExit(
+                f"ERROR: missing Python package(s): {pip_name}. GenieRails does not install "
+                f"packages itself; install the pinned set with: python3 -m pip install -r {requirements}"
+            ) from None
 
 
 _ensure_packages()
