@@ -4,6 +4,7 @@ An error inside a safety check must yield a failure, never a pass. Each test
 injects the error a handler used to swallow and asserts the check now fails
 (and that the happy path is unchanged).
 """
+import json
 import sys
 from pathlib import Path
 
@@ -158,3 +159,52 @@ def test_deprovision_unexpected_error_is_not_swallowed(monkeypatch):
     principal = Principal("analysts", "gr-verify-analysts", "app-1", "s", sp_id="sp-1")
     with pytest.raises(TypeError):
         _verifier(monkeypatch, TypeError("a bug")).deprovision_principal(principal)
+
+
+# ── (b, justified broad) release_gate.drop_superseded_saved_plans ──────────
+# Post-receipt cleanup: kept `except Exception` so it can never crash, fail or
+# pass a release whose receipt is already written; it warns on stderr naming
+# the path and exception type, never the exception message.
+
+from scripts import release_gate as rg  # noqa: E402
+
+SECRET = "dapi-secret-marker-must-not-print"
+
+
+def _manifests(tmp_path, monkeypatch):
+    root = tmp_path / "manifests"
+    current = root / "b-current" / "manifest.json"
+    older = root / "a-older" / "manifest.json"
+    for path, created in ((current, "2026-12-02"), (older, "2026-12-01")):
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"kind": "release-manifest", "env": "dev", "id": path.parent.name,
+                                    "created_at": created}))
+    monkeypatch.setattr(rg, "cloud_dir_of", lambda env_dir: tmp_path)
+    monkeypatch.setattr(rg, "manifests_dir", lambda cloud_dir, env: root)
+    return current, older
+
+
+def test_per_manifest_cleanup_error_warns_with_type_only_and_does_not_raise(tmp_path, monkeypatch, capsys):
+    current, older = _manifests(tmp_path, monkeypatch)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(rg, "released_by", boom)
+    assert rg.drop_superseded_saved_plans(tmp_path / "envs" / "dev", "dev", current) == []
+    captured = capsys.readouterr()
+    assert f"WARNING: superseded saved-plan cleanup failed for {older} (RuntimeError)" in captured.err
+    assert SECRET not in captured.out + captured.err
+
+
+def test_outer_cleanup_error_warns_with_type_only_and_does_not_raise(tmp_path, monkeypatch, capsys):
+    current, _ = _manifests(tmp_path, monkeypatch)
+
+    def boom(*args, **kwargs):
+        raise KeyError(SECRET)
+
+    monkeypatch.setattr(rg, "manifests_dir", boom)
+    assert rg.drop_superseded_saved_plans(tmp_path / "envs" / "dev", "dev", current) == []
+    captured = capsys.readouterr()
+    assert f"WARNING: superseded saved-plan cleanup failed for {current} (KeyError)" in captured.err
+    assert SECRET not in captured.out + captured.err
