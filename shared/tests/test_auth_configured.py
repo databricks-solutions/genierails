@@ -76,7 +76,7 @@ def test_auth_configured_refuses_python_hcl2_8(monkeypatch, tmp_path):
     message = str(raised.value)
     assert message == (
         "ERROR: installed python-hcl2 8.1.4 is unsupported; "
-        "fix with: pip install 'python-hcl2>=7.3.1,<8'"
+        f"fix with: python3 -m pip install -r {Path(__file__).resolve().parents[1] / 'requirements.txt'}"
     )
     assert "secret" not in message
 

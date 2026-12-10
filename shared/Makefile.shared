@@ -366,8 +366,15 @@ override _DATABRICKS_COMPUTE_GUARD = dbx=; if [ -d /Workspace ]; then dbx=1; fi;
 			--opt-in "$(_DATABRICKS_COMPUTE_OPT_IN)" --opt-in-from-makeflags "$(_DATABRICKS_OPT_IN_FROM_MAKEFLAGS)" || exit 1; \
 	fi
 
-_guard-not-databricks-compute:
+_guard-not-databricks-compute: _check-deps
 	@$(_DATABRICKS_COMPUTE_GUARD)
+
+# Every package in shared/requirements.txt is installed, before any target that
+# mutates (each requires the guard above; the guarded goals also check at parse
+# time): a missing one stops make before the account layer applies, not midway
+# in data_access. Checks only, installs nothing.
+_check-deps:
+	@python3 "$(SHARED_ROOT)/scripts/check_deps.py"
 
 # Targets that write only in some modes take the guard only then, so plan's
 # same-env re-split and read-only classification prep still run: promote when
@@ -396,6 +403,10 @@ override _DATABRICKS_GUARDED_GOALS := $(strip $(filter $(_DATABRICKS_GUARDED_TAR
 ifneq ($(_DATABRICKS_GUARDED_GOALS),)
 ifeq ($(shell ( $(_DATABRICKS_COMPUTE_GUARD) ) >&2 || echo refused),refused)
 $(error make $(MAKECMDGOALS) refused before any recipe ran (Databricks compute, above))
+endif
+# The same goals check shared/requirements.txt is installed (_check-deps, at parse time for make -j).
+ifeq ($(shell python3 "$(SHARED_ROOT)/scripts/check_deps.py" >&2 || echo missing),missing)
+$(error make $(MAKECMDGOALS) refused before any recipe ran (missing Python packages, above))
 endif
 endif
 

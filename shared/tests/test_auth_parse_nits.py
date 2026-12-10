@@ -156,7 +156,7 @@ def test_audit_schema_drift_refuses_python_hcl2_8_without_secret(monkeypatch, tm
     message = str(raised.value)
     assert message == (
         "ERROR: installed python-hcl2 8.1.4 is unsupported; "
-        "fix with: pip install 'python-hcl2>=7.3.1,<8'"
+        f"fix with: python3 -m pip install -r {Path(__file__).resolve().parents[1] / 'requirements.txt'}"
     )
     _assert_no_secret(message)
 

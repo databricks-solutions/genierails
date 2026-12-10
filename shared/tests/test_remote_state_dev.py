@@ -743,9 +743,8 @@ HCL2_PIN = "python-hcl2>=7.3.1,<8"
 HCL2_INSTALLERS = (
     *sorted(ROOT.glob("*/.github/workflows/*.yml")), *sorted(ROOT.glob("*/azure-pipelines/*.yml")),
     *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
-    SHARED / "roots/data_access/scheduled_governance.tf", SHARED / "roots/workspace/scheduled_governance.tf",
-    SHARED / "scheduled_governance.auto.tfvars.example", SHARED / "docs/prerequisites.md",
-    SHARED / "docs/integration-testing.md",
+    # The scheduled job's dependency defaults pin ==7.3.1 (tests/test_check_deps.py).
+    SHARED / "docs/prerequisites.md", SHARED / "docs/integration-testing.md",
 )
 
 

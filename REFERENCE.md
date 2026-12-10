@@ -273,7 +273,7 @@ Off by default, and legacy envs only: make refuses `enable_scheduled_governance 
 | `scheduled_governance_git_branch` | string | `"main"` | Branch to check out. |
 | `scheduled_governance_git_provider` | string | `"gitHub"` | Git provider name the Jobs API expects. |
 | `scheduled_governance_serverless_client` | string | `"2"` | Serverless environment client version. |
-| `scheduled_governance_dependencies` | list(string) | `["python-hcl2>=7.3.1,<8", "databricks-sdk", "pyyaml", "requests"]` | PyPI packages for the job. |
+| `scheduled_governance_dependencies` | list(string) | `["python-hcl2==7.3.1", "databricks-sdk==0.150.0", "pyyaml==6.0.3", "requests==2.34.2"]` | PyPI packages for the job: the `shared/requirements.txt` pins (`requests` at its `shared/requirements.lock` version). |
 | `scheduled_governance_notification_emails` | list(string) | `[]` | Who is emailed when the job fails. |
 | `scheduled_governance_job_name` | string | `""` (a generated name) | Override the job name. |
 
