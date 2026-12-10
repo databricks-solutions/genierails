@@ -19,12 +19,10 @@ from ._ansi import _green, _red, _cyan, _yellow, _step, _ok, _warn, _err
 # ---------------------------------------------------------------------------
 
 def _ensure_boto3() -> None:
-    try:
-        import boto3  # noqa: F401
-    except ImportError:
-        import subprocess
-        _warn("boto3 not found — installing…")
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "boto3"])
+    """Refuse, naming shared/requirements-integration.txt, if boto3 is missing."""
+    from dependencies import INTEGRATION_REQUIREMENTS, require
+
+    require({"boto3": "boto3"}, INTEGRATION_REQUIREMENTS)
 
 
 def _aws_session(cfg: dict[str, str], region: str):

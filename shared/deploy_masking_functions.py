@@ -26,7 +26,6 @@ exist or not) refuses until an apply from this checkout re-keys it.
 
 import argparse
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -40,32 +39,11 @@ REQUIRED_PACKAGES = {"databricks-sdk": "databricks.sdk"}
 
 
 def _ensure_packages():
-    missing = []
-    for pip_name, import_name in REQUIRED_PACKAGES.items():
-        try:
-            __import__(import_name)
-        except ImportError:
-            missing.append(pip_name)
-    if missing:
-        print(f"  Installing missing packages: {', '.join(missing)}...")
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "--quiet", *missing],
-        )
-    try:
-        __import__("databricks.sdk.useragent")
-    except (ImportError, ModuleNotFoundError):
-        print("  Upgrading databricks-sdk (need databricks.sdk.useragent)...")
-        subprocess.check_call(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--quiet",
-                "--upgrade",
-                "databricks-sdk",
-            ],
-        )
+    """Refuse to run, naming shared/requirements.txt, if databricks-sdk is missing or too old."""
+    from scripts.dependencies import require
+
+    require(REQUIRED_PACKAGES)
+    require({"databricks-sdk (the installed one predates databricks.sdk.useragent)": "databricks.sdk.useragent"})
 
 
 _ensure_packages()

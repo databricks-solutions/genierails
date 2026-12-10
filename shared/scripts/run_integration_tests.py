@@ -3042,12 +3042,10 @@ def scenario_multi_env(
 # ---------------------------------------------------------------------------
 
 def _ensure_packages() -> None:
-    try:
-        import hcl2  # noqa: F401
-        from databricks.sdk import WorkspaceClient  # noqa: F401
-    except ImportError:
-        _run([sys.executable, "-m", "pip", "install", "-q",
-              "databricks-sdk", "python-hcl2>=7.3.1,<8"])
+    """Refuse, naming shared/requirements.txt, if a required package is missing."""
+    from scripts.dependencies import require
+
+    require({"python-hcl2": "hcl2", "databricks-sdk": "databricks.sdk"})
 
 
 def _read_auth(auth_file: Path) -> dict:

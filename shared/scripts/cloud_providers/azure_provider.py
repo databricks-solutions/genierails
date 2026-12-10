@@ -12,23 +12,15 @@ from ._ansi import _green, _red, _cyan, _yellow, _step, _ok, _warn, _err
 
 
 def _ensure_azure_deps():
-    """Auto-install Azure SDK packages if missing."""
-    needed = {
+    """Refuse, naming shared/requirements-integration.txt, if an Azure SDK package is missing."""
+    from dependencies import INTEGRATION_REQUIREMENTS, require
+
+    require({
         "azure-identity": "azure.identity",
         "azure-mgmt-storage": "azure.mgmt.storage",
         "azure-mgmt-authorization": "azure.mgmt.authorization",
         "azure-mgmt-databricks": "azure.mgmt.databricks",
-    }
-    missing = []
-    for pip_name, import_path in needed.items():
-        try:
-            __import__(import_path)
-        except ImportError:
-            missing.append(pip_name)
-    if missing:
-        import subprocess
-        _warn(f"Installing Azure SDKs: {', '.join(missing)}")
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", *missing])
+    }, INTEGRATION_REQUIREMENTS)
 
 
 class AzureProvider(CloudProvider):

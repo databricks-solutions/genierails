@@ -11,12 +11,13 @@ The refusal runs in _guarded-bootstrap, before _prepare-env, so a
 never-bootstrapped env gets no scaffolding, and any env but dev with no
 env.auto.tfvars at all is refused there too (make setup writes it); dev's first
 run bootstraps as on main. generate_abac.py run directly refuses the same way,
-before its package check can pip install anything. The advice starts at the
+before its package check (which never installs anything) can refuse a missing package. The advice starts at the
 root of the promotion chain, and a cycle or a missing source refuses as a
 malformed chain.
 """
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -275,7 +276,7 @@ FAKE_PIP = {
 
 def _run_generator_directly(repo, tmp_path, env, *, sdk_has_useragent=True):
     """Returns (result, SDK objects built, pip calls). Without useragent in the fake SDK,
-    generate_abac's import-time package check wants to pip upgrade databricks-sdk."""
+    generate_abac's import-time package check refuses the too-old databricks-sdk."""
     sdk, pip = tmp_path / "fake_sdk", tmp_path / "fake_pip"
     for root, files in ((sdk, FAKE_SDK), (pip, FAKE_PIP)):
         for rel, text in files.items():
@@ -308,9 +309,9 @@ def test_generate_abac_run_directly_refuses_a_promoted_prod_and_builds_no_client
     assert _snapshot(promoted) == before
 
 
-def test_generate_abac_run_directly_refuses_before_its_package_check_can_pip_install(promoted, tmp_path):
+def test_generate_abac_run_directly_refuses_a_promoted_prod_before_its_package_check(promoted, tmp_path):
     """The SDK here lacks databricks.sdk.useragent, so the import-time package check would
-    pip upgrade databricks-sdk; the refusal comes first and pip is never run."""
+    refuse it; the promoted-env refusal comes first and pip is never run."""
     _full_auth(_envs(promoted) / "prod")
     before = _snapshot(promoted)
 
@@ -319,13 +320,14 @@ def test_generate_abac_run_directly_refuses_before_its_package_check_can_pip_ins
     assert result.returncode == 1, out
     assert _refusal("prod", "dev") in result.stderr, out
     assert pip_calls == [], pip_calls
-    assert "Upgrading databricks-sdk" not in out and "Installing missing packages" not in out, out
+    assert "GenieRails does not install packages itself" not in out, out
     assert live == [], out
     assert _snapshot(promoted) == before
 
 
 def test_generate_abac_run_directly_still_runs_the_package_check_in_a_legacy_promoted_prod(promoted, tmp_path):
-    """The control for the test above: the same run in a legacy prod reaches the (stubbed) installer."""
+    """The control for the test above: the same run in a legacy prod reaches the package check,
+    which refuses the too-old SDK with the install command and never runs pip."""
     prod = _envs(promoted) / "prod"
     _full_auth(prod)
     env_file = prod / "env.auto.tfvars"
@@ -334,8 +336,12 @@ def test_generate_abac_run_directly_still_runs_the_package_check_in_a_legacy_pro
     result, _live, pip_calls = _run_generator_directly(promoted, tmp_path, "prod", sdk_has_useragent=False)
     out = result.stdout + result.stderr
     assert "make generate ENV=prod refused" not in out, out
-    assert "Upgrading databricks-sdk (need databricks.sdk.useragent)" in out, out
-    assert pip_calls == ["install --quiet --upgrade databricks-sdk"], (pip_calls, out)
+    assert result.returncode == 1, out
+    assert ("missing Python package(s): databricks-sdk (the installed one predates "
+            "databricks.sdk.useragent)") in result.stderr, out
+    assert re.search(r"install the pinned set with: python3 -m pip install -r \S*shared/requirements\.txt$",
+                     result.stderr, re.M), out
+    assert pip_calls == [] and _live == [], (pip_calls, out)
 
 
 def test_generate_abac_run_directly_still_reaches_the_sdk_in_a_legacy_promoted_prod(promoted, tmp_path):

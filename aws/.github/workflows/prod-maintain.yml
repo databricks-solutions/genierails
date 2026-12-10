@@ -63,7 +63,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install 'python-hcl2>=7.3.1,<8' 'databricks-sdk==0.150.0'
+        run: pip install -r ../shared/requirements.txt
 
       - name: Write OIDC auth file (IDs only, no secrets)
         env:

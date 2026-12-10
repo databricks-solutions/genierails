@@ -49,7 +49,7 @@ steps:
     inputs:
       versionSpec: '3.11'
 
-  - script: pip install 'python-hcl2>=7.3.1,<8' 'databricks-sdk==0.150.0'
+  - script: pip install -r shared/requirements.txt
     displayName: Install dependencies
 
   - script: |

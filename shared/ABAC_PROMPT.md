@@ -290,7 +290,7 @@ group_members = {}
 After generating both files, the user should validate them before running `terraform apply`:
 
 ```bash
-pip install python-hcl2
+python3 -m pip install -r shared/requirements.txt   # once, from the repository root
 python validate_abac.py abac.auto.tfvars masking_functions.sql
 ```
 

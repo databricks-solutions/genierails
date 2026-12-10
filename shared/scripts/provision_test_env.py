@@ -149,16 +149,14 @@ def _banner(title: str) -> None:
     print("=" * width)
 
 # ---------------------------------------------------------------------------
-# AWS / IAM helpers  (boto3-based, installed on demand)
+# AWS / IAM helpers  (boto3-based; boto3 comes from shared/requirements-integration.txt)
 # ---------------------------------------------------------------------------
 
 def _ensure_boto3() -> None:
-    try:
-        import boto3  # noqa: F401
-    except ImportError:
-        import subprocess
-        _warn("boto3 not found — installing…")
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "boto3"])
+    """Refuse, naming shared/requirements-integration.txt, if boto3 is missing."""
+    from dependencies import INTEGRATION_REQUIREMENTS, require
+
+    require({"boto3": "boto3"}, INTEGRATION_REQUIREMENTS)
 
 
 def _aws_session(cfg: dict[str, str], region: str):
@@ -985,9 +983,9 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
     ext_loc_url = provider.storage_url_for_ext_location(storage_result, run_id)
 
     # ------------------------------------------------------------------
-    # Ensure the SDK is new enough to support compute_mode=SERVERLESS.
-    # CustomerFacingComputeMode was added in databricks-sdk 0.6x.
-    # If it's missing, upgrade automatically (requires internet access).
+    # compute_mode=SERVERLESS needs CustomerFacingComputeMode (databricks-sdk
+    # 0.6x+; the pin in shared/requirements.txt has it). An older SDK is not
+    # upgraded here: workspace creation falls back to the REST API.
     # ------------------------------------------------------------------
     _has_compute_mode = False
     try:
@@ -995,33 +993,10 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
         _COMPUTE_MODE = CustomerFacingComputeMode.SERVERLESS
         _has_compute_mode = True
     except ImportError:
-        pass
-
-    if not _has_compute_mode:
-        import importlib
-        import subprocess as _sp
-        _warn("databricks-sdk is too old (CustomerFacingComputeMode missing).")
-        _warn("Upgrading automatically…  (pip install --upgrade databricks-sdk)")
-        result = _sp.run(
-            [sys.executable, "-m", "pip", "install", "--upgrade", "databricks-sdk"],
-            capture_output=True, text=True,
-        )
-        if result.returncode != 0:
-            _err("Upgrade failed. Run manually:  pip install --upgrade databricks-sdk")
-            _err(result.stderr[-1000:])
-            sys.exit(1)
-        # Reload the module so the upgraded version is used in this process.
-        import databricks.sdk.service.provisioning as _prov_mod
-        importlib.reload(_prov_mod)
-        try:
-            from databricks.sdk.service.provisioning import CustomerFacingComputeMode
-            _COMPUTE_MODE = CustomerFacingComputeMode.SERVERLESS
-            _has_compute_mode = True
-            _ok("databricks-sdk upgraded successfully.")
-        except ImportError:
-            # Unlikely after a successful upgrade, but fall back to REST.
-            _warn("Could not import CustomerFacingComputeMode even after upgrade.")
-            _warn("Will use REST API fallback for workspace creation.")
+        from dependencies import install_hint
+        _warn("databricks-sdk is too old (CustomerFacingComputeMode missing); "
+              "using the REST API fallback for workspace creation.")
+        _warn(f"Install the pinned SDK with: {install_hint()}")
 
     from databricks.sdk import AccountClient
     from databricks.sdk.service.provisioning import PricingTier
