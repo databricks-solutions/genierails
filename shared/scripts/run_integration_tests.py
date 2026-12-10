@@ -890,12 +890,22 @@ def _resolve_warehouse_id(auth_file: Path, warehouse_id: str) -> str:
     return ""
 
 
+# These scenarios exercise legacy governance. deterministic is the default
+# when governance_mode is unset, so every env they write opts in to legacy.
+LEGACY_MODE_LINE = 'governance_mode = "legacy"\n'
+
+
+def _legacy_env_hcl(content: str) -> str:
+    """Prefix env.auto.tfvars content with an explicit legacy governance_mode."""
+    return content if "governance_mode" in content else LEGACY_MODE_LINE + content
+
+
 def _write_env_tfvars(env: str, spaces_hcl: str, warehouse_id: str = "") -> None:
     """Write a minimal env.auto.tfvars for the given env."""
     env_dir = ENVS_DIR / env
     wh_line = f'sql_warehouse_id = "{warehouse_id}"' if warehouse_id else 'sql_warehouse_id = ""'
     content = f"{spaces_hcl}\n{wh_line}\n"
-    (env_dir / "env.auto.tfvars").write_text(content)
+    (env_dir / "env.auto.tfvars").write_text(_legacy_env_hcl(content))
     _drop_setup_agent_template(env_dir)
 
 
@@ -3574,7 +3584,7 @@ uc_tables = [
 """
     wh_line = f'sql_warehouse_id = "{resolved_wh}"' if resolved_wh else 'sql_warehouse_id = ""'
     gov_env_dir = ENVS_DIR / gov_env
-    (gov_env_dir / "env.auto.tfvars").write_text(gov_tables_hcl + wh_line + "\n")
+    (gov_env_dir / "env.auto.tfvars").write_text(_legacy_env_hcl(gov_tables_hcl + wh_line + "\n"))
     _drop_setup_agent_template(gov_env_dir)
     _copy_auth("dev", gov_env)
 
@@ -3821,7 +3831,7 @@ def scenario_abac_only(
     _make("setup", f"ENV={env}")
     wh_line = f'sql_warehouse_id = "{resolved_wh}"' if resolved_wh else 'sql_warehouse_id = ""'
     env_dir = ENVS_DIR / env
-    (env_dir / "env.auto.tfvars").write_text(TABLES_FINANCE_ONLY_HCL + wh_line + "\n")
+    (env_dir / "env.auto.tfvars").write_text(_legacy_env_hcl(TABLES_FINANCE_ONLY_HCL + wh_line + "\n"))
     _drop_setup_agent_template(env_dir)
 
     _step("Phase 1 — Generating ABAC config (plain make generate, no genie_spaces)")
@@ -4375,7 +4385,7 @@ genie_only = true
 {SPACES_FINANCE_ONLY}
 {wh_line}
 """
-    (env_dir / "env.auto.tfvars").write_text(env_tfvars_content)
+    (env_dir / "env.auto.tfvars").write_text(_legacy_env_hcl(env_tfvars_content))
     _drop_setup_agent_template(env_dir)
 
     # Write auth using the REDUCED-PRIVILEGE SP (workspace USER + SQL entitlement only)
@@ -4577,7 +4587,7 @@ genie_spaces = [
 
 {wh_line}
 """
-    (env_dir / "env.auto.tfvars").write_text(import_hcl)
+    (env_dir / "env.auto.tfvars").write_text(_legacy_env_hcl(import_hcl))
     _drop_setup_agent_template(env_dir)
     _copy_auth("dev", env)
 
@@ -4669,7 +4679,7 @@ genie_spaces = [
 
 {wh_line}
 """
-        (prod_env_dir / "env.auto.tfvars").write_text(prod_hcl)
+        (prod_env_dir / "env.auto.tfvars").write_text(_legacy_env_hcl(prod_hcl))
         _drop_setup_agent_template(prod_env_dir)
         _make("generate", f"ENV={prod_env}", "MODE=genie", retries=3)
 

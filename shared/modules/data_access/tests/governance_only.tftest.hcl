@@ -5,6 +5,8 @@ mock_provider "time" {}
 # The same governed tables, groups, agent ACLs and tier policies (the full one
 # TO account users) planned in both modes.
 variables {
+  # No governance_mode was legacy before deterministic became the default.
+  governance_mode           = "legacy"
   databricks_account_id     = "account"
   databricks_client_id      = ""
   databricks_client_secret  = "secret"

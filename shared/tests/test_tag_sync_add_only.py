@@ -223,7 +223,8 @@ class Repo:
             'databricks_client_id = "test-client"\n'
             'databricks_client_secret = "test-secret"\n')
         (self.dev / "env.auto.tfvars").write_text(
-            f'governance_mode = "{mode}"\n' if mode == "deterministic" else 'uc_tables = ["c.s.t"]\n')
+            f'governance_mode = "{mode}"\n' if mode == "deterministic"
+            else 'governance_mode = "legacy"\nuc_tables = ["c.s.t"]\n')
         self.state_dir = tmp_path / "state-dir"
         self.state_dir.mkdir()
         self.runner = tmp_path / "runner.sh"

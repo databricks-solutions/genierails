@@ -8,19 +8,31 @@ import pytest
 from scripts import remap_env_config
 
 
+def _legacy_dest(dest) -> None:
+    """A promotion destination with no env file was legacy before deterministic became the default."""
+    path = Path(dest) / "env.auto.tfvars"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('governance_mode = "legacy"\n')
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 def test_repromote_preserves_destination_space_acl_and_access_tiers(tmp_path, monkeypatch, capsys):
     source, dest = tmp_path / "dev", tmp_path / "prod"
     source.mkdir(); dest.mkdir()
-    (source / "env.auto.tfvars").write_text('''
+    (source / "env.auto.tfvars").write_text(_legacy('''
 genie_spaces = [{ name = "Sales" uc_tables = ["dev.s.t"] acl_groups = ["dev-users"] }]
 uc_tables = ["dev.s.t"]
 access_tier_groups = ["dev-admin", "dev-users"]
-''')
-    (dest / "env.auto.tfvars").write_text('''
+'''))
+    (dest / "env.auto.tfvars").write_text(_legacy('''
 genie_spaces = [{ name = "Sales" uc_tables = ["prod.s.t"] acl_groups = ["prod-only"] }]
 uc_tables = ["prod.s.t"]
 access_tier_groups = ["prod-admin", "prod-only"]
-''')
+'''))
     monkeypatch.setattr(sys, "argv", ["remap_env_config.py", str(source), str(dest), "dev=prod"])
     remap_env_config.main()
     import hcl2
@@ -37,10 +49,10 @@ def test_repromote_preserves_destination_acl_omission(tmp_path, monkeypatch, cap
     source, dest = tmp_path / "dev", tmp_path / "prod"
     source.mkdir(); dest.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Sales" uc_tables = ["dev.s.t"] acl_groups = ["dev-users"] }]\n'
+        _legacy('genie_spaces = [{ name = "Sales" uc_tables = ["dev.s.t"] acl_groups = ["dev-users"] }]\n')
     )
     (dest / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Sales" uc_tables = ["prod.s.t"] }]\n'
+        _legacy('genie_spaces = [{ name = "Sales" uc_tables = ["prod.s.t"] }]\n')
     )
     monkeypatch.setattr(sys, "argv", ["remap_env_config.py", str(source), str(dest), "dev=prod"])
     remap_env_config.main()
@@ -54,8 +66,8 @@ def test_table_only_promotion_preserves_and_remaps_top_level_uc_tables(tmp_path,
     dest = tmp_path / "prod"
     source.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = []\n'
-        'uc_tables = ["dev_catalog.genierails_e2e.customers"]\n'
+        _legacy('genie_spaces = []\n'
+        'uc_tables = ["dev_catalog.genierails_e2e.customers"]\n')
     )
 
     monkeypatch.setattr(
@@ -63,6 +75,7 @@ def test_table_only_promotion_preserves_and_remaps_top_level_uc_tables(tmp_path,
         "argv",
         ["remap_env_config.py", str(source), str(dest), "dev_catalog=prod_catalog"],
     )
+    _legacy_dest(dest)
     remap_env_config.main()
 
     with (dest / "env.auto.tfvars").open() as handle:
@@ -81,11 +94,12 @@ def test_promotion_carries_verify_key_column_from_source(tmp_path, monkeypatch):
     dest = tmp_path / "prod"
     source.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'uc_tables = ["dev.sales.customers"]\nverify_key_column = "customer_id"\n'
+        _legacy('uc_tables = ["dev.sales.customers"]\nverify_key_column = "customer_id"\n')
     )
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     config = hcl2.load((dest / "env.auto.tfvars").open())
     assert config["verify_key_column"] == "customer_id"
@@ -96,8 +110,8 @@ def test_promotion_preserves_destination_key_when_source_has_none(tmp_path, monk
     dest = tmp_path / "prod"
     source.mkdir()
     dest.mkdir()
-    (source / "env.auto.tfvars").write_text('uc_tables = ["dev.sales.customers"]\n')
-    (dest / "env.auto.tfvars").write_text('verify_key_column = "prod_customer_id"\n')
+    (source / "env.auto.tfvars").write_text(_legacy('uc_tables = ["dev.sales.customers"]\n'))
+    (dest / "env.auto.tfvars").write_text(_legacy('verify_key_column = "prod_customer_id"\n'))
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
@@ -111,7 +125,7 @@ def test_promotion_does_not_copy_or_overwrite_environment_discovery(tmp_path, mo
     dest = tmp_path / "prod"
     (source / "data_access").mkdir(parents=True)
     (dest / "data_access").mkdir(parents=True)
-    (source / "env.auto.tfvars").write_text("genie_spaces = []\nuc_tables = []\n")
+    (source / "env.auto.tfvars").write_text(_legacy("genie_spaces = []\nuc_tables = []\n"))
     (source / "data_access" / "discovered_uc_tables.auto.tfvars").write_text(
         'discovered_uc_tables = ["dev_catalog.agent.orders"]\n'
         'discovered_table_agents = { "dev_catalog.agent.orders" = ["Dev agent"] }\n'
@@ -127,6 +141,7 @@ def test_promotion_does_not_copy_or_overwrite_environment_discovery(tmp_path, mo
         "argv",
         ["remap_env_config.py", str(source), str(dest), "dev_catalog=prod_catalog"],
     )
+    _legacy_dest(dest)
     remap_env_config.main()
 
     assert prod_fact.read_text() == (
@@ -139,18 +154,19 @@ def test_id_only_spaces_promote_with_distinct_canonical_titles(tmp_path, monkeyp
     source = tmp_path / "dev"
     dest = tmp_path / "prod"
     (source / "generated").mkdir(parents=True)
-    (source / "env.auto.tfvars").write_text('''genie_spaces = [
+    (source / "env.auto.tfvars").write_text(_legacy('''genie_spaces = [
   { genie_space_id = "s1", uc_tables = ["paycat.s.t"] },
   { genie_space_id = "s2", uc_tables = ["hrcat.s.t"] },
   { name = "Named", genie_space_id = "s3", uc_tables = ["paycat.s.n"] },
 ]
-''')
+'''))
     (source / "generated" / "abac.auto.tfvars").write_text(
         'genie_space_id_to_name = { s1 = "Payments", s2 = "HR", s3 = "Ignored Title" }\n'
     )
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "paycat=ppay,hrcat=phr"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     with (dest / "env.auto.tfvars").open() as handle:
         spaces = hcl2.load(handle)["genie_spaces"]
@@ -167,11 +183,11 @@ def test_repromotion_preserves_destination_id_by_promoted_name_and_never_source_
     source.mkdir()
     dest.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Agent (dev_cat.s)", genie_space_id = "dev-id", '
-        'uc_tables = ["dev_cat.s.t"] }]\n'
+        _legacy('genie_spaces = [{ name = "Agent (dev_cat.s)", genie_space_id = "dev-id", '
+        'uc_tables = ["dev_cat.s.t"] }]\n')
     )
     (dest / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Agent (prod_cat.s)", genie_space_id = "prod-id" }]\n'
+        _legacy('genie_spaces = [{ name = "Agent (prod_cat.s)", genie_space_id = "prod-id" }]\n')
     )
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev_cat=prod_cat"
@@ -190,24 +206,25 @@ def test_repromotion_refuses_destination_id_copied_from_source(
     source.mkdir()
     dest.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Agent", genie_space_id = "dev-id", '
-        'uc_tables = ["dev.s.t"] }]\n'
+        _legacy('genie_spaces = [{ name = "Agent", genie_space_id = "dev-id", '
+        'uc_tables = ["dev.s.t"] }]\n')
     )
     original = (
         'genie_spaces = [{ name = "Agent", genie_space_id = "dev-id" }]\n'
         'sql_warehouse_id = "prod-wh"\n'
     )
-    (dest / "env.auto.tfvars").write_text(original)
+    (dest / "env.auto.tfvars").write_text(_legacy(original))
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
     with pytest.raises(SystemExit) as exc:
         remap_env_config.main()
     assert exc.value.code == 1
     output = capsys.readouterr().out
     assert "which is also configured in the source environment" in output
     assert "nothing was written" in output
-    assert (dest / "env.auto.tfvars").read_text() == original
+    assert (dest / "env.auto.tfvars").read_text() == _legacy(original)
 
 
 def test_first_promotion_never_copies_source_genie_space_id(tmp_path, monkeypatch):
@@ -215,12 +232,13 @@ def test_first_promotion_never_copies_source_genie_space_id(tmp_path, monkeypatc
     dest = tmp_path / "prod"
     source.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Agent", genie_space_id = "dev-id", '
-        'uc_tables = ["dev.s.t"] }]\n'
+        _legacy('genie_spaces = [{ name = "Agent", genie_space_id = "dev-id", '
+        'uc_tables = ["dev.s.t"] }]\n')
     )
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     space = hcl2.load((dest / "env.auto.tfvars").open())["genie_spaces"][0]
     assert space["genie_space_id"] == ""
@@ -231,16 +249,17 @@ def test_promotion_carries_user_acl_overrides_including_explicit_empty(tmp_path,
     source = tmp_path / "dev"
     dest = tmp_path / "prod"
     (source / "generated").mkdir(parents=True)
-    (source / "env.auto.tfvars").write_text('''genie_spaces = [
+    (source / "env.auto.tfvars").write_text(_legacy('''genie_spaces = [
   { name = "Payments", uc_tables = ["dev.pay.t"], acl_groups = ["pay_group"] },
   { name = "Private", uc_tables = ["dev.private.t"], acl_groups = [] },
   { name = "Derived", uc_tables = ["dev.derived.t"] },
 ]
-''')
+'''))
     (source / "generated" / "abac.auto.tfvars").write_text("")
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     with (dest / "env.auto.tfvars").open() as handle:
         spaces = hcl2.load(handle)["genie_spaces"]
@@ -253,11 +272,11 @@ def test_duplicate_resolved_titles_fail_loud(tmp_path, monkeypatch, capsys):
     source = tmp_path / "dev"
     dest = tmp_path / "prod"
     (source / "generated").mkdir(parents=True)
-    (source / "env.auto.tfvars").write_text('''genie_spaces = [
+    (source / "env.auto.tfvars").write_text(_legacy('''genie_spaces = [
   { genie_space_id = "s1", uc_tables = ["a.s.t"] },
   { genie_space_id = "s2", uc_tables = ["b.s.t"] },
 ]
-''')
+'''))
     (source / "generated" / "abac.auto.tfvars").write_text(
         'genie_space_id_to_name = { s1 = "Same", s2 = "Same" }\n'
     )
@@ -277,11 +296,11 @@ def test_duplicate_effective_titles_after_remap_fail_before_write(
     source = tmp_path / "dev"
     dest = tmp_path / "prod"
     (source / "generated").mkdir(parents=True)
-    (source / "env.auto.tfvars").write_text('''genie_spaces = [
+    (source / "env.auto.tfvars").write_text(_legacy('''genie_spaces = [
   { name = "Payments", uc_tables = ["dev.s.pay"] },
   { name = "Orders", uc_tables = ["dev.s.orders"] },
 ]
-''')
+'''))
     (source / "generated" / "abac.auto.tfvars").write_text('''genie_space_configs = {
   Payments = { title = "Shared (prod.s)" }
   Orders = { title = "Shared (dev.s)" }
@@ -304,7 +323,7 @@ def test_canonical_title_is_hcl_escaped(tmp_path, monkeypatch):
     dest = tmp_path / "prod"
     (source / "generated").mkdir(parents=True)
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ genie_space_id = "s1", uc_tables = ["a.s.t"] }]\n'
+        _legacy('genie_spaces = [{ genie_space_id = "s1", uc_tables = ["a.s.t"] }]\n')
     )
     title = 'Finance "Quoted" \\ Analytics'
     (source / "generated" / "abac.auto.tfvars").write_text(
@@ -313,6 +332,7 @@ def test_canonical_title_is_hcl_escaped(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "a=pa"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     with (dest / "env.auto.tfvars").open() as handle:
         assert hcl2.load(handle)["genie_spaces"][0]["name"] == title
@@ -323,7 +343,7 @@ def test_discovered_only_promotion_remaps_union(tmp_path, monkeypatch):
     dest = tmp_path / "prod"
     (source / "data_access").mkdir(parents=True)
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Orders", genie_space_id = "s1" }]\n'
+        _legacy('genie_spaces = [{ name = "Orders", genie_space_id = "s1" }]\n')
     )
     (source / "data_access/discovered_uc_tables.auto.tfvars").write_text(
         'discovered_uc_tables = ["dev.sales.orders"]\n'
@@ -332,6 +352,7 @@ def test_discovered_only_promotion_remaps_union(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     config = hcl2.load((dest / "env.auto.tfvars").open())
     assert config["uc_tables"] == ["prod.sales.orders"]
@@ -343,7 +364,7 @@ def test_promotion_fails_closed_without_tables(tmp_path, monkeypatch, capsys):
     dest = tmp_path / "prod"
     source.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Empty", genie_space_id = "s1" }]\n'
+        _legacy('genie_spaces = [{ name = "Empty", genie_space_id = "s1" }]\n')
     )
     monkeypatch.setattr(remap_env_config, "_discover_from_genie_api", lambda *_: ("", []))
     monkeypatch.setattr(sys, "argv", [
@@ -360,7 +381,7 @@ def test_empty_environment_fails_closed(tmp_path, monkeypatch, capsys):
     source = tmp_path / "dev"
     dest = tmp_path / "prod"
     source.mkdir()
-    (source / "env.auto.tfvars").write_text("genie_spaces = []\nuc_tables = []\n")
+    (source / "env.auto.tfvars").write_text(_legacy("genie_spaces = []\nuc_tables = []\n"))
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
@@ -376,11 +397,11 @@ def test_repromotion_preserves_destination_settings_and_never_closes_live_access
     dest = tmp_path / "prod"
     source.mkdir()
     dest.mkdir()
-    (source / "env.auto.tfvars").write_text('uc_tables = ["dev.s.t"]\n')
+    (source / "env.auto.tfvars").write_text(_legacy('uc_tables = ["dev.s.t"]\n'))
     (dest / "env.auto.tfvars").write_text(
-        'sql_warehouse_id = "warehouse-prod"\n'
+        _legacy('sql_warehouse_id = "warehouse-prod"\n'
         'enable_auto_tagging = true\n'
-        'business_access_enabled = true\n'
+        'business_access_enabled = true\n')
     )
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
@@ -400,18 +421,19 @@ def test_promote_refuses_legacy_explicit_false_before_writing(tmp_path, monkeypa
     dest = tmp_path / "prod"
     source.mkdir()
     dest.mkdir()
-    (source / "env.auto.tfvars").write_text('uc_tables = ["dev.s.t"]\n')
+    (source / "env.auto.tfvars").write_text(_legacy('uc_tables = ["dev.s.t"]\n'))
     original = 'enable_auto_tagging = false\nsql_warehouse_id = "prod-wh"\n'
-    (dest / "env.auto.tfvars").write_text(original)
+    (dest / "env.auto.tfvars").write_text(_legacy(original))
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
 
     with pytest.raises(SystemExit) as exc:
         remap_env_config.main()
 
     assert exc.value.code == 1
-    assert (dest / "env.auto.tfvars").read_text() == original
+    assert (dest / "env.auto.tfvars").read_text() == _legacy(original)
     assert "promotion refuses to preserve a setting that can disable UI-managed auto-tagging" in capsys.readouterr().out
 
 
@@ -420,8 +442,8 @@ def test_promote_explicit_false_requires_intentional_override(tmp_path, monkeypa
     dest = tmp_path / "prod"
     source.mkdir()
     dest.mkdir()
-    (source / "env.auto.tfvars").write_text('uc_tables = ["dev.s.t"]\n')
-    (dest / "env.auto.tfvars").write_text('enable_auto_tagging = false\n')
+    (source / "env.auto.tfvars").write_text(_legacy('uc_tables = ["dev.s.t"]\n'))
+    (dest / "env.auto.tfvars").write_text(_legacy('enable_auto_tagging = false\n'))
     monkeypatch.setenv("ALLOW_DISABLE_AUTO_TAGGING", "1")
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
@@ -439,11 +461,11 @@ def test_repromotion_keeps_destination_coverage_acknowledgements_only(tmp_path, 
     source.mkdir()
     dest.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'uc_tables = ["dev.s.t"]\n'
-        'coverage_acknowledged_columns = ["dev.s.t.product_name"]\n'
+        _legacy('uc_tables = ["dev.s.t"]\n'
+        'coverage_acknowledged_columns = ["dev.s.t.product_name"]\n')
     )
     (dest / "env.auto.tfvars").write_text(
-        'coverage_acknowledged_columns = ["prod.s.t.merchant_name"]\n'
+        _legacy('coverage_acknowledged_columns = ["prod.s.t.merchant_name"]\n')
     )
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
@@ -460,12 +482,13 @@ def test_first_promotion_writes_no_coverage_acknowledgements(tmp_path, monkeypat
     dest = tmp_path / "prod"
     source.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'uc_tables = ["dev.s.t"]\n'
-        'coverage_acknowledged_columns = ["dev.s.t.product_name"]\n'
+        _legacy('uc_tables = ["dev.s.t"]\n'
+        'coverage_acknowledged_columns = ["dev.s.t.product_name"]\n')
     )
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     assert "coverage_acknowledged_columns" not in hcl2.load((dest / "env.auto.tfvars").open())
 
@@ -475,8 +498,8 @@ def test_legacy_single_space_fallback_uses_only_discovered_tables(tmp_path, monk
     dest = tmp_path / "prod"
     (source / "data_access").mkdir(parents=True)
     (source / "env.auto.tfvars").write_text(
-        'uc_tables = ["dev.admin.audit_log"]\n'
-        'genie_spaces = [{ name = "A", genie_space_id = "a" }]\n'
+        _legacy('uc_tables = ["dev.admin.audit_log"]\n'
+        'genie_spaces = [{ name = "A", genie_space_id = "a" }]\n')
     )
     (source / "data_access/discovered_uc_tables.auto.tfvars").write_text(
         'discovered_uc_tables = ["dev.s.t1"]\n'
@@ -488,6 +511,7 @@ def test_legacy_single_space_fallback_uses_only_discovered_tables(tmp_path, monk
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     config = hcl2.load((dest / "env.auto.tfvars").open())
     assert config["genie_spaces"][0]["uc_tables"] == ["prod.s.t1"]
@@ -499,8 +523,8 @@ def test_renamed_attribution_uses_api_instead_of_widening(tmp_path, monkeypatch)
     dest = tmp_path / "prod"
     (source / "data_access").mkdir(parents=True)
     (source / "env.auto.tfvars").write_text(
-        'uc_tables = ["dev.admin.audit_log"]\n'
-        'genie_spaces = [{ name = "New Name", genie_space_id = "a" }]\n'
+        _legacy('uc_tables = ["dev.admin.audit_log"]\n'
+        'genie_spaces = [{ name = "New Name", genie_space_id = "a" }]\n')
     )
     (source / "data_access/discovered_uc_tables.auto.tfvars").write_text(
         'discovered_uc_tables = ["dev.s.t1"]\n'
@@ -514,6 +538,7 @@ def test_renamed_attribution_uses_api_instead_of_widening(tmp_path, monkeypatch)
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     config = hcl2.load((dest / "env.auto.tfvars").open())
     assert calls == ["a"]
@@ -525,7 +550,7 @@ def test_api_discovered_catalog_must_be_mapped(tmp_path, monkeypatch, capsys):
     dest = tmp_path / "prod"
     source.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "A", genie_space_id = "a" }]\n'
+        _legacy('genie_spaces = [{ name = "A", genie_space_id = "a" }]\n')
     )
     monkeypatch.setattr(
         remap_env_config, "_discover_from_genie_api",
@@ -550,7 +575,7 @@ def test_attribution_key_missing_from_discovered_union_fails_closed(
     dest = tmp_path / "prod"
     (source / "data_access").mkdir(parents=True)
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "A", genie_space_id = "a" }]\n'
+        _legacy('genie_spaces = [{ name = "A", genie_space_id = "a" }]\n')
     )
     (source / "data_access/discovered_uc_tables.auto.tfvars").write_text(
         'discovered_uc_tables = ["dev.s.t1"]\n'
@@ -573,7 +598,7 @@ def test_unmapped_three_part_inline_table_fails(tmp_path, monkeypatch, capsys):
     dest = tmp_path / "prod"
     source.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'uc_tables = ["s.t", "other.s.t"]\n'
+        _legacy('uc_tables = ["s.t", "other.s.t"]\n')
     )
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
@@ -588,7 +613,7 @@ def test_two_spaces_use_discovered_agent_attribution(tmp_path, monkeypatch):
     dest = tmp_path / "prod"
     (source / "data_access").mkdir(parents=True)
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "A" }, { name = "B" }]\n'
+        _legacy('genie_spaces = [{ name = "A" }, { name = "B" }]\n')
     )
     (source / "data_access/discovered_uc_tables.auto.tfvars").write_text(
         'discovered_uc_tables = ["dev.s.t1", "dev.s.t2"]\n'
@@ -600,6 +625,7 @@ def test_two_spaces_use_discovered_agent_attribution(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
     config = hcl2.load((dest / "env.auto.tfvars").open())
     assert config["genie_spaces"][0]["uc_tables"] == ["prod.s.t1", "prod.s.t2"]
@@ -613,9 +639,9 @@ def test_stale_destination_discovery_fails_before_write(
     dest = tmp_path / "prod"
     source.mkdir()
     (dest / "data_access").mkdir(parents=True)
-    (source / "env.auto.tfvars").write_text('uc_tables = ["dev.s.current"]\n')
+    (source / "env.auto.tfvars").write_text(_legacy('uc_tables = ["dev.s.current"]\n'))
     original = 'sql_warehouse_id = "prod-wh"\n'
-    (dest / "env.auto.tfvars").write_text(original)
+    (dest / "env.auto.tfvars").write_text(_legacy(original))
     (dest / "data_access/discovered_uc_tables.auto.tfvars").write_text(
         'discovered_uc_tables = ["prod.s.removed"]\n'
     )
@@ -624,7 +650,7 @@ def test_stale_destination_discovery_fails_before_write(
     ])
     with pytest.raises(SystemExit):
         remap_env_config.main()
-    assert (dest / "env.auto.tfvars").read_text() == original
+    assert (dest / "env.auto.tfvars").read_text() == _legacy(original)
     output = capsys.readouterr().out
     stale_path = dest / "data_access/discovered_uc_tables.auto.tfvars"
     assert f"Remove the stale tool-owned discovery file before promoting: {stale_path}" in output
@@ -638,11 +664,11 @@ def test_preservation_messages_and_per_space_warehouse(tmp_path, monkeypatch, ca
     source.mkdir()
     dest.mkdir()
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "A", uc_tables = ["dev.s.t"] }]\n'
+        _legacy('genie_spaces = [{ name = "A", uc_tables = ["dev.s.t"] }]\n')
     )
     (dest / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "A", sql_warehouse_id = "space-wh" }]\n'
-        'business_access_enabled = true\n'
+        _legacy('genie_spaces = [{ name = "A", sql_warehouse_id = "space-wh" }]\n'
+        'business_access_enabled = true\n')
     )
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev=prod"
@@ -668,7 +694,7 @@ def test_space_title_naming_the_catalog_is_renamed_like_the_generated_config(
     (source / "generated").mkdir(parents=True)
     title = "Walkthrough (dev_cat.demo)"
     (source / "env.auto.tfvars").write_text(
-        'genie_spaces = [\n  { genie_space_id = "s1", uc_tables = ["dev_cat.demo.t"] },\n]\n'
+        _legacy('genie_spaces = [\n  { genie_space_id = "s1", uc_tables = ["dev_cat.demo.t"] },\n]\n')
     )
     (source / "generated" / "abac.auto.tfvars").write_text(
         f'genie_space_id_to_name = {{ s1 = "{title}" }}\n'
@@ -676,6 +702,7 @@ def test_space_title_naming_the_catalog_is_renamed_like_the_generated_config(
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev_cat=prod_cat"
     ])
+    _legacy_dest(dest)
     remap_env_config.main()
 
     with (dest / "env.auto.tfvars").open() as handle:
@@ -692,7 +719,7 @@ def _two_space_source(tmp_path, titles, catalog_map_src="dev_cat"):
         f'  {{ genie_space_id = "s{i}", uc_tables = ["{catalog_map_src}.demo.t{i}"] }},\n'
         for i in range(len(titles))
     )
-    (source / "env.auto.tfvars").write_text(f"genie_spaces = [\n{entries}]\n")
+    (source / "env.auto.tfvars").write_text(_legacy(f"genie_spaces = [\n{entries}]\n"))
     id_to_name = " ".join(f's{i} = "{t}"' for i, t in enumerate(titles))
     (source / "generated" / "abac.auto.tfvars").write_text(
         f"genie_space_id_to_name = {{ {id_to_name} }}\n"
@@ -738,10 +765,11 @@ def test_rename_of_an_already_deployed_space_refuses_with_state_mv_guidance(
     dest = tmp_path / "prod"
     old_key = "walkthrough_dev_cat_demo"
     _deployed_state(dest, old_key)
-    (dest / "env.auto.tfvars").write_text("business_access_enabled = true\n")
+    (dest / "env.auto.tfvars").write_text(_legacy("business_access_enabled = true\n"))
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev_cat=prod_cat"
     ])
+    _legacy_dest(dest)
 
     with pytest.raises(SystemExit):
         remap_env_config.main()
@@ -755,7 +783,7 @@ def test_rename_of_an_already_deployed_space_refuses_with_state_mv_guidance(
         ) in out
     assert ".genie_space_id_walkthrough_prod_cat_demo" in out
     assert ".genie_adopted_walkthrough_prod_cat_demo" in out
-    assert (dest / "env.auto.tfvars").read_text() == "business_access_enabled = true\n"
+    assert (dest / "env.auto.tfvars").read_text() == _legacy("business_access_enabled = true\n")
 
 
 def test_deployed_space_whose_key_is_unchanged_promotes_normally(tmp_path, monkeypatch):
@@ -766,6 +794,7 @@ def test_deployed_space_whose_key_is_unchanged_promotes_normally(tmp_path, monke
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev_cat=prod_cat"
     ])
+    _legacy_dest(dest)
 
     remap_env_config.main()
 
@@ -797,6 +826,7 @@ def test_same_key_names_that_the_rename_does_not_merge_still_promote(tmp_path, m
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev_cat=prod_cat"
     ])
+    _legacy_dest(dest)
 
     remap_env_config.main()
 
@@ -819,8 +849,8 @@ TIER_DEST = 'governance_mode = "deterministic"\ndeployer_principal_id = "2222222
 def _tier_promote(tmp_path, monkeypatch, dest_text, source_text=TIER_SOURCE):
     source, dest = tmp_path / "dev", tmp_path / "prod"
     source.mkdir(exist_ok=True); dest.mkdir(exist_ok=True)
-    (source / "env.auto.tfvars").write_text(source_text)
-    (dest / "env.auto.tfvars").write_text(dest_text)
+    (source / "env.auto.tfvars").write_text(_legacy(source_text))
+    (dest / "env.auto.tfvars").write_text(_legacy(dest_text))
     monkeypatch.setattr(sys, "argv", ["remap_env_config.py", str(source), str(dest), "dev=prod"])
     return dest / "env.auto.tfvars"
 
@@ -842,7 +872,7 @@ def test_own_destination_tiers_without_group_map_are_refused_with_the_line_to_ad
 
     # The printed line is the fix: tiers, readers and ACLs then name prod's groups.
     (tmp_path / "prod" / "env.auto.tfvars").write_text(
-        dest_text + 'group_map = { "dev_analysts" = "prod_analysts", "dev_ops" = "prod_ops" }\n')
+        _legacy(dest_text + 'group_map = { "dev_analysts" = "prod_analysts", "dev_ops" = "prod_ops" }\n'))
     remap_env_config.main()
     result = hcl2.load(dest.open())
     assert result["access_tier_groups"] == ["prod_ops", "prod_analysts"]
@@ -891,7 +921,7 @@ def _first_promote_then_rename(tmp_path, monkeypatch):
     placeholders = TIER_DEST + 'access_tier_groups = ["<most-privileged-group>", "<least-privileged-group>"]\n'
     dest = _tier_promote(tmp_path, monkeypatch, placeholders, source_text=RENAMED_SOURCE)
     remap_env_config.main()
-    (tmp_path / "dev" / "env.auto.tfvars").write_text(TIER_SOURCE)
+    (tmp_path / "dev" / "env.auto.tfvars").write_text(_legacy(TIER_SOURCE))
     return dest
 
 
@@ -990,7 +1020,7 @@ def test_prod_tiers_edited_after_a_recorded_promote_are_prod_owned(tmp_path, mon
 
 
 def test_legacy_destination_tiers_are_still_kept(tmp_path, monkeypatch):
-    legacy = TIER_SOURCE.replace('governance_mode = "deterministic"\n', "")
+    legacy = TIER_SOURCE.replace('governance_mode = "deterministic"\n', 'governance_mode = "legacy"\n')
     dest = _tier_promote(tmp_path, monkeypatch, 'access_tier_groups = ["prod_ops", "prod_analysts"]\n',
                          source_text=legacy)
     remap_env_config.main()

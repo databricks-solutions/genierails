@@ -133,7 +133,7 @@ def test_prod_live_unmapped_fallback_scaffolds_shared_rulebook_and_becomes_mappe
     auth = tmp_path / "auth.auto.tfvars"
     env = tmp_path / "env.auto.tfvars"
     auth.write_text('databricks_workspace_host = "https://unused.invalid"\n')
-    env.write_text('uc_catalog = "prod"\nuc_tables = ["sales.customers"]\n')
+    env.write_text('governance_mode = "legacy"\nuc_catalog = "prod"\nuc_tables = ["sales.customers"]\n')
     native = ClassificationSource(tag_rows=[
         ("prod", "sales", "customers", "secret", "class.future_secret", ""),
     ], mapping={})

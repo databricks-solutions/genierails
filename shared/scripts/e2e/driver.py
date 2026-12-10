@@ -1295,7 +1295,7 @@ def governance_only_env(cloud_root: Path, env: str) -> bool:
     path = cloud_root / "envs" / env / "env.auto.tfvars"
     if not path.is_file(): return False
     config = _load_hcl(path)
-    return (config.get("governance_mode") == "deterministic"
+    return (config.get("governance_mode", "deterministic") == "deterministic"
             and not config.get("genie_spaces") and not config.get("genie_space_id")
             and not config.get("genie_space_title")
             and not list((path.parent / "agents").glob("*.auto.tfvars")))
@@ -1304,7 +1304,7 @@ def governance_only_env(cloud_root: Path, env: str) -> bool:
 def deterministic_env(cloud_root: Path, env: str | None) -> bool:
     if not env: return False
     path = cloud_root / "envs" / env / "env.auto.tfvars"
-    return path.is_file() and _load_hcl(path).get("governance_mode") == "deterministic"
+    return path.is_file() and _load_hcl(path).get("governance_mode", "deterministic") == "deterministic"
 
 
 def custom_mask_preflight_problems(snapshots: Mapping[str, Any], values: Mapping[str, str]) -> list[str]:

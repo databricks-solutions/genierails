@@ -28,6 +28,11 @@ from scripts import release_gate as rg  # noqa: E402
 from scripts import runtime_overlay as ro  # noqa: E402
 from scripts import staged_policy_apply as spa  # noqa: E402
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 # What a user's repo ignores (shared/docs/version-control.md).
 GITIGNORE = """\
 .genierails-state/
@@ -223,7 +228,7 @@ def test_provenance_passes_for_a_rehearsed_clean_pushed_commit(repo):
 
 
 def test_provenance_refuses_legacy_source_for_deterministic_destination(repo):
-    repo.commit({"aws/envs/dev/env.auto.tfvars": 'uc_tables = ["dev_catalog.s.t"]\n'})
+    repo.commit({"aws/envs/dev/env.auto.tfvars": 'governance_mode = "legacy"\nuc_tables = ["dev_catalog.s.t"]\n'})
     with pytest.raises(rg.Refused, match="legacy.*deterministic.*legacy-migration.md"):
         rg.provenance(repo.prod, "prod")
 
@@ -411,7 +416,7 @@ def test_release_plan_reuse_leaves_a_legacy_or_missing_source_to_provenance(repo
     repo.commit({"aws/envs/prod/env.auto.tfvars": PROD_ENV.replace('promote_from = "dev"', 'promote_from = "typo"')})
     assert _reuse(repo) is None
     repo.commit({"aws/envs/prod/env.auto.tfvars": PROD_ENV,
-                 "aws/envs/dev/env.auto.tfvars": 'uc_tables = ["dev_catalog.s.t"]\n'})
+                 "aws/envs/dev/env.auto.tfvars": 'governance_mode = "legacy"\nuc_tables = ["dev_catalog.s.t"]\n'})
     assert _reuse(repo) is None and not _dev_receipts(repo)
 
 
@@ -965,7 +970,7 @@ def test_account_provenance_passes_for_clean_origin_main_head(repo):
 
 
 def test_account_provenance_refuses_dirty_checkout(repo):
-    (repo.cloud / "envs" / "account" / "env.auto.tfvars").write_text("manage_groups = true\n")
+    (repo.cloud / "envs" / "account" / "env.auto.tfvars").write_text(_legacy("manage_groups = true\n"))
     with pytest.raises(rg.Refused, match="checkout is not clean"):
         rg.account_provenance(repo.cloud / "envs" / "account")
 
@@ -1236,7 +1241,7 @@ def test_account_provenance_refuses_local_only_after_remote_backed_account_manif
 def test_account_provenance_refuses_when_origin_main_moved_ahead(repo, tmp_path):
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(repo.origin), str(other)], check=True, env=os.environ | repo.env)
-    (other / "aws" / "envs" / "account" / "env.auto.tfvars").write_text("manage_groups = false\n# newer\n")
+    (other / "aws" / "envs" / "account" / "env.auto.tfvars").write_text(_legacy("manage_groups = false\n# newer\n"))
     for args in (("add", "-A"), ("commit", "-q", "-m", "newer"), ("push", "-q", "origin", "main")):
         subprocess.run(["git", "-C", str(other), *args], check=True, env=os.environ | repo.env)
     with pytest.raises(rg.Refused, match="not exactly origin/main"):
@@ -1601,7 +1606,7 @@ def test_manifest_drift_commit(repo, manifest):
 
 
 def test_manifest_drift_dirty_tree(repo, manifest):
-    (repo.prod / "env.auto.tfvars").write_text(PROD_ENV + "# edited\n")
+    (repo.prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV + "# edited\n"))
     with pytest.raises(rg.Refused, match="checkout is not clean"):
         rg.manifest_check(repo.prod, "prod", manifest, live="live-1")
 
@@ -2165,7 +2170,7 @@ def test_overlay_is_used_only_when_current_and_deterministic(repo, monkeypatch):
 def test_legacy_envs_never_use_an_overlay(repo):
     ro.begin(repo.prod)
     ro.seal(repo.prod)
-    (repo.prod / "env.auto.tfvars").write_text('promote_from = "dev"\n')  # governance_mode unset: legacy
+    (repo.prod / "env.auto.tfvars").write_text(_legacy('promote_from = "dev"\n'))  # an explicitly legacy env
     assert ro.effective(repo.prod, "abac.auto.tfvars") == repo.prod / "generated" / "abac.auto.tfvars"
     assert ro.ensure(repo.prod) is False
 
@@ -2311,7 +2316,7 @@ def _write_generated(env_dir: Path, *, tiers=TIERS, exempt=(), readers=None) -> 
            f"raw_exempt_principals = {json.dumps(list(exempt))}\n")
     if readers is not None:
         env += "table_readers = {\n" + "".join(f'  "{t}" = {json.dumps(r)}\n' for t, r in readers.items()) + "}\n"
-    (env_dir / "env.auto.tfvars").write_text(env)
+    (env_dir / "env.auto.tfvars").write_text(_legacy(env))
     return pg.desired_generation(env_dir)
 
 

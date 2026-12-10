@@ -150,6 +150,8 @@ run "released_upgrade_plan" {
   command   = plan
 PROVIDERS_TIME
   variables {
+    # The documented upgrade step: a legacy env sets governance_mode explicitly.
+    governance_mode = "legacy"
     # shared/roots/data_access derives this from the current state. This direct
     # module upgrade fixture supplies the same value to prove #310 still avoids
     # a no-op column_mask.using [] -> null update after the retirement.
@@ -183,6 +185,8 @@ run "released_upgrade_plan_after_gate_expiry" {
   command   = plan
 PROVIDERS_TIME
   variables {
+    # The documented upgrade step: a legacy env sets governance_mode explicitly.
+    governance_mode = "legacy"
     applied_table_grants             = ["cat.sch.customers|analysts"]
     applied_protection_fingerprint   = run.released_by_legacy_code.coverage_gate.protection_fingerprint
     column_mask_empty_using_policies = ["mask_email"]
@@ -214,6 +218,8 @@ run "never_released_upgrade_without_a_current_gate_withholds_select" {
   command   = plan
 PROVIDERS_TIME
   variables {
+    # The documented upgrade step: a legacy env sets governance_mode explicitly.
+    governance_mode = "legacy"
     column_mask_empty_using_policies = ["mask_email"]
   }
   assert {
@@ -239,6 +245,8 @@ run "never_released_upgrade_grants_through_the_gate" {
   command   = plan
 PROVIDERS_TIME
   variables {
+    # The documented upgrade step: a legacy env sets governance_mode explicitly.
+    governance_mode = "legacy"
     column_mask_empty_using_policies = ["mask_email"]
   }
   assert {

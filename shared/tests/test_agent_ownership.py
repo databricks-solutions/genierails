@@ -26,6 +26,11 @@ from scripts import agent_ownership as ownership
 from scripts import agent_promote
 from scripts import state_layout
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED.parent
 FIXTURE = SHARED / "tests" / "fixtures" / "genie_roundtrip" / "get_space_response.json"
@@ -42,7 +47,7 @@ def _payload() -> dict:
 def _env(tmp_path: Path, name: str = "dev", env_cfg: str = "", **agents: str) -> Path:
     env_dir = tmp_path / "envs" / name
     (env_dir / "agents").mkdir(parents=True)
-    (env_dir / "env.auto.tfvars").write_text(env_cfg)
+    (env_dir / "env.auto.tfvars").write_text(_legacy(env_cfg))
     for agent, text in agents.items():
         (env_dir / "agents" / f"{agent.replace('_', ' ')}.auto.tfvars").write_text(text)
     return env_dir
@@ -495,7 +500,7 @@ def _promote_envs(tmp_path):
     ownership.write_payload(_payload(), agent_files.capture_path(dev, "Sales"))
     prod = tmp_path / "envs" / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text('sql_warehouse_id = "prodwh0000000001"\n')
+    (prod / "env.auto.tfvars").write_text(_legacy('sql_warehouse_id = "prodwh0000000001"\n'))
     return dev, prod
 
 
@@ -524,7 +529,7 @@ def test_dev_to_prod_template_copies_use_file_names_for_agent_identity(tmp_path)
     dev = _env(tmp_path, env_cfg='sql_warehouse_id = "a1b2c3d4e5f60718"\n')
     prod = tmp_path / "envs" / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text('sql_warehouse_id = "prodwh0000000001"\n')
+    (prod / "env.auto.tfvars").write_text(_legacy('sql_warehouse_id = "prodwh0000000001"\n'))
 
     for name, space_id in (("Sales Analytics", "sales-id"), ("Ops Agent", "ops-id")):
         (dev / "agents" / f"{name}.auto.tfvars").write_text(
@@ -556,7 +561,7 @@ def test_promote_seeds_acl_groups_through_the_targets_group_map(tmp_path, capsys
     (dev / "agents" / "Sales.auto.tfvars").write_text('genie_space_id = "dev-id"\nacl_groups = ["sales_analysts", "etl"]\n')
     (dev / "env.auto.tfvars").write_text((dev / "env.auto.tfvars").read_text() + 'raw_exempt_principals = ["etl"]\n')
     (prod / "env.auto.tfvars").write_text(
-        mode + 'group_map = { sales_analysts = "prod_sales_analysts", etl = "prod_etl" }\n')
+        _legacy(mode + 'group_map = { sales_analysts = "prod_sales_analysts", etl = "prod_etl" }\n'))
     agent_promote.promote(dev, prod, {"dev_sales": "prod_sales"})
     # dev's raw_exempt_principals are never mapped (as in remap_env_config.py).
     assert agent_files.load(prod, "Sales")["acl_groups"] == expected
@@ -1930,7 +1935,7 @@ def test_legacy_delete_rechecks_its_ack_immediately_before_delete(tmp_path):
 def _split(tmp_path: Path, name: str, env_cfg: str, file_names: str = "") -> Path:
     env_dir = tmp_path / "envs" / name
     env_dir.mkdir(parents=True)
-    (env_dir / "env.auto.tfvars").write_text(env_cfg)
+    (env_dir / "env.auto.tfvars").write_text(_legacy(env_cfg))
     agent_files.split(env_dir, file_names)
     return env_dir
 
@@ -2029,7 +2034,7 @@ def _split_dev(tmp_path, entries: str, *, id_to_name: dict | None = None, file_n
 def _prod_dir(tmp_path, text: str = "") -> Path:
     prod = tmp_path / "envs" / "prod"
     prod.mkdir(parents=True, exist_ok=True)
-    (prod / "env.auto.tfvars").write_text(text)
+    (prod / "env.auto.tfvars").write_text(_legacy(text))
     return prod
 
 
@@ -2064,7 +2069,7 @@ def test_promote_refuses_an_unnamed_agent_it_cannot_title(tmp_path):
     prod = _prod_dir(tmp_path)
     with pytest.raises(AgentFileError, match="add name ="):
         agent_promote.promote(dev, prod, {})
-    assert _files(prod) == {Path("env.auto.tfvars"): b""}
+    assert _files(prod) == {Path("env.auto.tfvars"): _legacy("").encode()}
 
 
 def test_promote_refuses_while_the_target_keeps_the_remapped_title_inline(tmp_path):

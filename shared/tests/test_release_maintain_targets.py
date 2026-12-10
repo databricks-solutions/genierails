@@ -22,6 +22,11 @@ sys.path.insert(0, str(ROOT / "shared"))
 from scripts import environment_lock as lock  # noqa: E402
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 def _env(audit=None):
     environ = {k: v for k, v in os.environ.items() if k not in ("VERIFY_KEY_COLUMN", "APPLY_FLAGS", "MAKEFLAGS", "MAKELEVEL")}
     if audit is not None:
@@ -41,13 +46,13 @@ _LOG_CALL = ('args="$*"; if [ -n "$GENIERAILS_EXPOSURE_TOKEN" ] && [ -f "$GENIER
 
 # An already-released prod env still carries the retired flag; release and
 # maintain must leave the file exactly as they found it.
-RELEASED_ENV_FILE = "business_access_enabled = true\n"
+RELEASED_ENV_FILE = 'governance_mode = "legacy"\nbusiness_access_enabled = true\n'
 
 
 def _env_dir(tmp_path, env_file=RELEASED_ENV_FILE):
     path = tmp_path / "prod"
     (path / "generated").mkdir(parents=True)
-    (path / "env.auto.tfvars").write_text(env_file)
+    (path / "env.auto.tfvars").write_text(_legacy(env_file))
     return path
 
 
@@ -359,7 +364,7 @@ def test_placeholder_genie_space_id_refuses_before_lock(tmp_path, target):
     env_dir = _env_dir(tmp_path)
     (env_dir / "generated").rmdir()
     (env_dir / "env.auto.tfvars").write_text(
-        'business_access_enabled = false\n'
+        'governance_mode = "legacy"\nbusiness_access_enabled = false\n'
         'genie_spaces = [{ name = "Finance", genie_space_id = "<your-genie-space-id>" }]\n'
     )
     stub, log, audit = _stub(tmp_path)
@@ -373,7 +378,7 @@ def test_placeholder_genie_space_id_refuses_before_lock(tmp_path, target):
 def test_placeholder_error_is_not_hidden_by_a_held_lock(tmp_path):
     env_dir = _env_dir(tmp_path)
     (env_dir / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ genie_space_id = "<your-genie-space-id>" }]\n'
+        'governance_mode = "legacy"\ngenie_spaces = [{ genie_space_id = "<your-genie-space-id>" }]\n'
     )
     assert lock.acquire_lock(env_dir, os.getpid(), "maintain")[0]
     stub, _log, audit = _stub(tmp_path)
@@ -567,7 +572,7 @@ def _guarding_stub(tmp_path):
 def _run_with_flags(tmp_path, target, env_name, apply_flags, env_file='sql_warehouse_id = ""\n'):
     env_dir = tmp_path / env_name
     (env_dir / "generated").mkdir(parents=True)
-    (env_dir / "env.auto.tfvars").write_text(env_file)
+    (env_dir / "env.auto.tfvars").write_text(_legacy(env_file))
     stub, log, audit = _guarding_stub(tmp_path)
     result = subprocess.run(
         ["make", target, f"ENV={env_name}", f"ENV_DIR={env_dir}", f"MAKE={stub}", f"APPLY_FLAGS={apply_flags}"],

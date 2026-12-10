@@ -65,7 +65,7 @@ class AgentFileError(ValueError):
 def promoted(env_dir: Path) -> bool:
     """A deterministic promote-to target (promote_from set, or prod), as release_gate.env_role says."""
     cfg = _load_hcl(Path(env_dir) / "env.auto.tfvars")
-    return cfg.get("governance_mode", "legacy") == "deterministic" and bool(
+    return cfg.get("governance_mode", "deterministic") == "deterministic" and bool(
         cfg.get("promote_from") or Path(env_dir).name == "prod")
 
 

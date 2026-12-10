@@ -37,6 +37,18 @@ REPO = SHARED.parent
 sys.path.insert(0, str(SHARED / "scripts"))
 from filter_target_warnings import filter_lines  # noqa: E402
 
+
+def _legacy_dest(dest) -> None:
+    """A promotion destination with no env file was legacy before deterministic became the default."""
+    path = Path(dest) / "env.auto.tfvars"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('governance_mode = "legacy"\n')
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 SPACE_ID = "01ef7b3c2a4d5e6f"
 TITLE = "APJ Finance Agent"
 
@@ -72,8 +84,9 @@ def test_promote_carries_the_marker_only_from_a_walkthrough_env(tmp_path, monkey
     source, dest = tmp_path / "dev", tmp_path / "prod"
     source.mkdir()
     header = TEMPLATE.read_text().splitlines()[1] + "\n" if source_has_marker else ""
-    (source / "env.auto.tfvars").write_text(header + 'uc_tables = ["dev.sales.customers"]\n')
+    (source / "env.auto.tfvars").write_text(_legacy(header + 'uc_tables = ["dev.sales.customers"]\n'))
     monkeypatch.setattr(sys, "argv", ["remap_env_config.py", str(source), str(dest), "dev=prod"])
+    _legacy_dest(dest)
 
     remap_env_config.main()
 

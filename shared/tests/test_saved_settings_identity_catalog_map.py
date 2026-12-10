@@ -24,6 +24,11 @@ from tests.test_champion_command_simplify import (  # noqa: F401  (promote_cloud
 OPT_IN = "allow_identity_catalog_map = true\n"
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 def _two_catalog_dev(envs):
     (envs / "dev/env.auto.tfvars").write_text(
         'genie_spaces = [\n  { genie_space_id = "s1", uc_tables = ["paycat.s.t", "hrcat.s.u"] },\n]\n')
@@ -165,7 +170,7 @@ def _validate(monkeypatch, *args):
 def test_validate_catalog_map_refuses_identity_unless_the_destination_opts_in(tmp_path, monkeypatch, capsys):
     source, dest = tmp_path / "dev", tmp_path / "prod"
     source.mkdir(); dest.mkdir()
-    (source / "env.auto.tfvars").write_text('uc_tables = ["paycat.s.t", "hrcat.s.u"]\n')
+    (source / "env.auto.tfvars").write_text(_legacy('uc_tables = ["paycat.s.t", "hrcat.s.u"]\n'))
 
     for args in ((source, "paycat=paycat"), (source, "paycat=ppay,hrcat=hrcat", dest)):
         with pytest.raises(SystemExit) as exc:
@@ -173,7 +178,7 @@ def test_validate_catalog_map_refuses_identity_unless_the_destination_opts_in(tm
         assert exc.value.code == 1
         assert "DEST_CATALOG_MAP maps a catalog to itself" in capsys.readouterr().out
 
-    (dest / "env.auto.tfvars").write_text(OPT_IN)
+    (dest / "env.auto.tfvars").write_text(_legacy(OPT_IN))
     _validate(monkeypatch, source, "paycat=paycat,hrcat=hrcat", dest)
     _validate(monkeypatch, source, "paycat=ppay,hrcat=phr")
 
@@ -181,13 +186,13 @@ def test_validate_catalog_map_refuses_identity_unless_the_destination_opts_in(tm
 def test_remap_env_config_keeps_only_the_destination_opt_in(tmp_path, monkeypatch):
     source, dest = tmp_path / "dev", tmp_path / "prod"
     source.mkdir(); dest.mkdir()
-    (source / "env.auto.tfvars").write_text('uc_tables = ["paycat.s.t"]\n' + OPT_IN)
-    (dest / "env.auto.tfvars").write_text('uc_tables = ["paycat.s.t"]\n')
+    (source / "env.auto.tfvars").write_text(_legacy('uc_tables = ["paycat.s.t"]\n' + OPT_IN))
+    (dest / "env.auto.tfvars").write_text(_legacy('uc_tables = ["paycat.s.t"]\n'))
     monkeypatch.setattr(sys, "argv", ["remap_env_config.py", str(source), str(dest), "paycat=paycat"])
     remap_env_config.main()
     assert "allow_identity_catalog_map" not in hcl2.loads((dest / "env.auto.tfvars").read_text())
 
-    (dest / "env.auto.tfvars").write_text('uc_tables = ["paycat.s.t"]\n' + OPT_IN)
+    (dest / "env.auto.tfvars").write_text(_legacy('uc_tables = ["paycat.s.t"]\n' + OPT_IN))
     remap_env_config.main()
     assert hcl2.loads((dest / "env.auto.tfvars").read_text())["allow_identity_catalog_map"] is True
 
@@ -234,7 +239,7 @@ def test_missing_catalog_map_error_lists_all_source_catalogs(tmp_path):
     source = tmp_path / "envs" / "dev"
     source.mkdir(parents=True)
     (source / "env.auto.tfvars").write_text(
-        'uc_tables = ["paycat.s.t", "hrcat.s.u"]\n'
+        _legacy('uc_tables = ["paycat.s.t", "hrcat.s.u"]\n')
     )
     env_file = tmp_path / "envs" / "prod" / "env.auto.tfvars"
     env_file.parent.mkdir()

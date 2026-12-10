@@ -29,7 +29,7 @@ def _enabled(value) -> bool:
 
 def error(cfg: dict, env_name: str) -> str | None:
     """The refusal for a deterministic env that enables the job, else None."""
-    if cfg.get("governance_mode", "legacy") != "deterministic":
+    if cfg.get("governance_mode", "deterministic") != "deterministic":
         return None
     if not _enabled(cfg.get("enable_scheduled_governance")):
         return None

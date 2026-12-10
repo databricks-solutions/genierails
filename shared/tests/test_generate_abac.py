@@ -50,6 +50,11 @@ from tests.conftest import assert_valid_hcl
 from scripts.split_abac_config import build_data_access_config
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 def _acl_autofix_files(tmp_path, spaces_hcl, env_spaces_hcl=None):
     tfvars = tmp_path / "abac.auto.tfvars"
     env_tfvars = tmp_path / "env.auto.tfvars"
@@ -338,6 +343,7 @@ def test_discovered_tables_must_be_a_list(tmp_path, invalid, operation):
 def test_non_string_discovered_table_exits_cleanly_from_main(tmp_path, monkeypatch, capsys):
     auth = tmp_path / "auth.auto.tfvars"
     auth.write_text(AUTH)
+    (tmp_path / "env.auto.tfvars").write_text('governance_mode = "legacy"\n')  # no env file: deterministic
     discovered = tmp_path / "data_access" / "discovered_uc_tables.auto.tfvars"
     discovered.parent.mkdir()
     discovered.write_text('discovered_uc_tables = [{ table = "main.kept.table" }]\n')
@@ -387,7 +393,7 @@ def test_incomplete_discovery_folds_persisted_tables_into_masking_footprint(tmp_
 def _run_main_until_footprint(monkeypatch, tmp_path, cli_args, env_text, fetch_result=None):
     auth = tmp_path / "auth.auto.tfvars"
     auth.write_text(AUTH)
-    (tmp_path / "env.auto.tfvars").write_text(env_text)
+    (tmp_path / "env.auto.tfvars").write_text(_legacy(env_text))
     discovered = tmp_path / "data_access" / "discovered_uc_tables.auto.tfvars"
     persist_discovered_uc_tables(discovered, ["main.persisted.customers"])
 
@@ -445,7 +451,7 @@ def test_unreachable_id_only_agent_stops_with_named_actionable_error(
         'databricks_client_secret = "secret"\n'
     )
     (tmp_path / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Payments", genie_space_id = "space-unreachable" }]\n'
+        _legacy('genie_spaces = [{ name = "Payments", genie_space_id = "space-unreachable" }]\n')
     )
     calls = []
 
@@ -560,11 +566,11 @@ def test_main_incomplete_empty_discovery_fails_before_empty_governance(monkeypat
         'databricks_client_id = "client"\n'
         'databricks_client_secret = "secret"\n'
     )
-    (tmp_path / "env.auto.tfvars").write_text('''genie_spaces = [{
+    (tmp_path / "env.auto.tfvars").write_text(_legacy('''genie_spaces = [{
   name = "Live agent"
   genie_space_id = "space-1"
   uc_tables = []
-}]\n''')
+}]\n'''))
     monkeypatch.setattr(
         generate_abac, "fetch_tables_from_genie_space",
         lambda *args, **kwargs: ([], {}, "Live", False),

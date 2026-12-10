@@ -72,7 +72,7 @@ def deterministic(env_dir: Path, *, require_env: bool = False) -> bool:
     path = Path(env_dir) / "env.auto.tfvars"
     if require_env and (path.is_symlink() or not path.is_file()):
         raise GovernedTablesError(f"{path} is missing or not a regular file; cannot tell legacy from deterministic")
-    return _load_hcl(path).get("governance_mode", "legacy") == "deterministic"
+    return _load_hcl(path).get("governance_mode", "deterministic") == "deterministic"
 
 
 def _tag_key() -> str:

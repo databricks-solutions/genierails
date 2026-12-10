@@ -57,7 +57,7 @@ def _files(tmp_path):
     auth = tmp_path / "auth.auto.tfvars"
     auth.write_text('databricks_workspace_host = "https://unused.invalid"\n')
     env = tmp_path / "env.auto.tfvars"
-    env.write_text('uc_catalog = "prod"\nuc_tables = ["sales.customers"]\n')
+    env.write_text('governance_mode = "legacy"\nuc_catalog = "prod"\nuc_tables = ["sales.customers"]\n')
     return config, auth, env
 
 
@@ -326,6 +326,7 @@ def test_per_space_override_merge_survives_promote_and_prod_certify(tmp_path, mo
     second = generated / "spaces" / "second"
     second.mkdir(parents=True)
     (tmp_path / "dev" / "env.auto.tfvars").write_text('''
+governance_mode = "legacy"
 genie_spaces = [
   { name = "First", uc_tables = ["dev.sales.customers"], acl_groups = ["g"] },
   { name = "Second", uc_tables = ["dev.sales.customers"], acl_groups = ["g"] },
@@ -468,6 +469,9 @@ def test_nondefault_env_filename_supplies_footprint(tmp_path, monkeypatch):
     config, auth, env = _files(tmp_path)
     custom_env = tmp_path / "prod.custom.tfvars"
     env.rename(custom_env)
+    # The mode is read from the env dir's env.auto.tfvars (absent: deterministic);
+    # it holds no footprint, so the custom file must supply it.
+    env.write_text('governance_mode = "legacy"\n')
     native = ClassificationSource(tag_rows=[
         ("prod", "sales", "customers", "email", "class.email_address", ""),
     ])

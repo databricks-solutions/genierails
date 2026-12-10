@@ -237,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     write.add_argument("--catalog-map", default="")
     check = commands.add_parser("check")
     check.add_argument("--env-dir", type=Path, required=True)
-    check.add_argument("--mode", choices=("deterministic", "legacy"), default="legacy")
+    check.add_argument("--mode", choices=("deterministic", "legacy"), default="deterministic")
     check.add_argument("--ack", default="")
     check.add_argument("--timeout-seconds", type=int, default=120)
     args = parser.parse_args(argv)

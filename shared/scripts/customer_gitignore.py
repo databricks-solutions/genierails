@@ -136,7 +136,7 @@ def _governance_mode(env_file: Path) -> str:
     try:
         import hcl2
         with open(env_file) as handle:
-            mode = hcl2.load(handle).get("governance_mode", "legacy")
+            mode = hcl2.load(handle).get("governance_mode", "deterministic")
     except Exception:  # unreadable config: commit more, never hide a file
         return "legacy"
     return mode if mode in ("legacy", "deterministic") else "legacy"

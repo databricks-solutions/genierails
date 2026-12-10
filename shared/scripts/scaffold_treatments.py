@@ -332,7 +332,7 @@ def is_deterministic(env_file: Path) -> bool:
         cfg = hcl2.loads(env_file.read_text()) if env_file.is_file() else {}
     except Exception:  # an unreadable config is not opted in
         return False
-    return cfg.get("governance_mode", "legacy") == "deterministic"
+    return cfg.get("governance_mode", "deterministic") == "deterministic"
 
 
 def _offline_markers(tfvars_path: Path) -> list[tuple[str, str, str]]:

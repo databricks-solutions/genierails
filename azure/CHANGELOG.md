@@ -69,6 +69,22 @@
 
 ### Changed
 
+- **BREAKING: deterministic governance is the default.** An env with no
+  `governance_mode` line is now deterministic (the Terraform `governance_mode`
+  variables in the data_access and workspace roots and the data_access
+  module, the Makefile and every script default to `"deterministic"`).
+  Legacy governance stays selectable with `governance_mode = "legacy"` and is
+  deprecated: kept only as a migration source, every plan and apply of a
+  legacy env's data_access and workspace layers prints a deprecation warning
+  (`scripts/terraform_layer.sh`). **Migration:** before upgrading, add
+  `governance_mode = "legacy"` to the `env.auto.tfvars` of every env deployed
+  in legacy mode (any env without `governance_mode = "deterministic"`) and
+  commit that change; without it the upgrade moves the env to deterministic
+  semantics without a migration. See
+  `shared/docs/legacy-mode.md#upgrading-a-legacy-env`. The finance,
+  healthcare and `examples/legacy/` env examples and the integration scenarios
+  now set `governance_mode = "legacy"`.
+
 - **`make release ENV=prod` no longer needs `MANIFEST=`.** `make release-plan`
   records the manifest it writes as the env's current one (`manifests/CURRENT`
   in the state dir; a newer `release-plan` supersedes it). A plain `make

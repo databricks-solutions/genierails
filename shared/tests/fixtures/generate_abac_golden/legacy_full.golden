@@ -131,7 +131,8 @@ CREATE TABLE dev_fin.payments.payments (
   cvv STRING
 );
 
-### FILE env.auto.tfvars 180
+### FILE env.auto.tfvars 207
+governance_mode = "legacy"
 genie_spaces = [{ genie_space_id = "01ef7b3c2a4d5e6f" }]
 
 # Access-tier groups, most to least privileged (saved by make generate).

@@ -41,6 +41,11 @@ SERIALIZED = json.dumps({
 })
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 def _clean_env(**extra):
     env = {k: v for k, v in os.environ.items()
            if k not in ("MAKEFLAGS", "MAKELEVEL", "ENV", "MODE", "FROM", "CATALOG_MAP",
@@ -214,7 +219,7 @@ def test_enable_classification_with_uc_tables_never_calls_the_genie_api(classifi
 def _discovery_env(tmp_path, spaces, discovered=None, id_to_name=None):
     (tmp_path / "data_access").mkdir()
     (tmp_path / "generated").mkdir()
-    (tmp_path / "env.auto.tfvars").write_text(f"genie_spaces = {spaces}\nenable_classification = true\n")
+    (tmp_path / "env.auto.tfvars").write_text(_legacy(f"genie_spaces = {spaces}\nenable_classification = true\n"))
     (tmp_path / "auth.auto.tfvars").write_text(
         'databricks_workspace_host = "https://env-under-test.example"\n'
         'databricks_client_id = "env-client"\n'
@@ -262,7 +267,7 @@ def test_other_agent_names_come_from_name_id_and_imported_title(tmp_path):
 
 def test_discovery_is_skipped_when_classification_is_off(tmp_path, monkeypatch):
     env_dir = _discovery_env(tmp_path, '[{ genie_space_id = "a" }]')
-    (env_dir / "env.auto.tfvars").write_text('genie_spaces = [{ genie_space_id = "a" }]\n')
+    (env_dir / "env.auto.tfvars").write_text(_legacy('genie_spaces = [{ genie_space_id = "a" }]\n'))
     monkeypatch.setattr(generate_abac, "fetch_tables_from_genie_space",
                         lambda *a, **k: pytest.fail("no API call when classification is off"))
     assert discover_agent_tables.main([str(env_dir)]) == 0
@@ -278,7 +283,7 @@ def agent_env(env_dir, monkeypatch):
         'databricks_client_secret = "env-secret"\n'
     )
     (env_dir / "env.auto.tfvars").write_text(
-        f'genie_spaces = [{{ genie_space_id = "{SPACE_ID}" }}]\nenable_classification = true\n')
+        _legacy(f'genie_spaces = [{{ genie_space_id = "{SPACE_ID}" }}]\nenable_classification = true\n'))
     calls = []
 
     def fetch_agent(space_id, cfg, quick_check_only=False):
@@ -389,7 +394,7 @@ def _promote_cloud(root):
     (root / "Makefile").write_text(
         f"SHARED_ROOT := {SHARED}\nCLOUD_ROOT := {cloud}\nCLOUD := aws\n"
         f"include {MAKEFILE}\n")
-    (dev / "env.auto.tfvars").write_text(DEV_ENV)
+    (dev / "env.auto.tfvars").write_text(_legacy(DEV_ENV))
     (dev / "generated/abac.auto.tfvars").write_text(DEV_GENERATED)
     (dev / "generated/masking_functions.sql").write_text("-- none\n")
     bin_dir = root / "bin"
@@ -443,7 +448,7 @@ def _env_cfg(envs, name):
 def _promotion_settings(envs, text):
     prod = envs / "prod"
     prod.mkdir(exist_ok=True)
-    (prod / "env.auto.tfvars").write_text(text)
+    (prod / "env.auto.tfvars").write_text(_legacy(text))
     return prod
 
 
@@ -508,12 +513,12 @@ def test_promote_resolve_falls_back_to_generated_tag_assignments(tmp_path):
     prod = envs / "prod"
     (dev / "generated").mkdir(parents=True)
     prod.mkdir()
-    (dev / "env.auto.tfvars").write_text("genie_spaces = []\nuc_tables = []\n")
+    (dev / "env.auto.tfvars").write_text(_legacy("genie_spaces = []\nuc_tables = []\n"))
     (dev / "generated/abac.auto.tfvars").write_text(
         'tag_assignments = [{ entity_name = "paycat.s.t", tag_name = "class.us_ssn", tag_value = "true" }]\n'
     )
     (prod / "env.auto.tfvars").write_text(
-        'promote_from = "dev"\ncatalog_map = { "paycat" = "ppay" }\n'
+        _legacy('promote_from = "dev"\ncatalog_map = { "paycat" = "ppay" }\n')
     )
 
     assert saved_settings.resolve_promote("prod", prod, envs, "", "") == "dev paycat=ppay"
@@ -675,7 +680,7 @@ def _snapshot(envs):
 def test_promote_to_refuses_an_env_dir_that_is_not_envs_env(promote_cloud):
     stg = promote_cloud.envs / "stg"
     stg.mkdir()
-    (stg / "env.auto.tfvars").write_text('promote_from = "dev"\ncatalog_map = "paycat=stgpay"\n')
+    (stg / "env.auto.tfvars").write_text(_legacy('promote_from = "dev"\ncatalog_map = "paycat=stgpay"\n'))
     before = _snapshot(promote_cloud.envs)
 
     result = promote_cloud("promote-to", "ENV=prod", f"ENV_DIR={stg}", "FROM=dev", "CATALOG_MAP=paycat=ppay")
@@ -689,7 +694,7 @@ def test_promote_to_refuses_an_env_dir_that_is_not_envs_env(promote_cloud):
 def test_promote_to_refuses_a_symlinked_destination(promote_cloud):
     stg = promote_cloud.envs / "stg"
     stg.mkdir()
-    (stg / "env.auto.tfvars").write_text('promote_from = "dev"\ncatalog_map = "paycat=stgpay"\n')
+    (stg / "env.auto.tfvars").write_text(_legacy('promote_from = "dev"\ncatalog_map = "paycat=stgpay"\n'))
     (promote_cloud.envs / "prod").symlink_to(stg)
     before = _snapshot(promote_cloud.envs)
 
@@ -719,13 +724,13 @@ def test_promote_to_refuses_a_saved_promote_from_that_is_a_path(promote_cloud):
     prod = promote_cloud.envs / "prod"
     prod.mkdir()
     text = 'promote_from = "../dev"\ncatalog_map = "paycat=ppay"\n'
-    (prod / "env.auto.tfvars").write_text(text)
+    (prod / "env.auto.tfvars").write_text(_legacy(text))
 
     result = promote_cloud("promote-to", "ENV=prod")
 
     assert result.returncode != 0
     assert "promote_from in envs/prod/env.auto.tfvars='../dev' is not an env name" in result.stderr
-    assert (prod / "env.auto.tfvars").read_text() == text
+    assert (prod / "env.auto.tfvars").read_text() == _legacy(text)
     assert sorted(p.name for p in prod.iterdir()) == ["env.auto.tfvars"]
 
 
@@ -808,6 +813,9 @@ def test_promote_to_calls_promote_with_every_cross_env_variable(tmp_path):
     """promote-to hands promote all of its cross-env inputs explicitly, so
     nothing leaked from the shell (or the outer command line) can redirect it."""
     cloud = _promote_cloud(tmp_path)
+    # A legacy destination (as the promote_cloud fixture writes): no env file is deterministic.
+    (cloud / "envs/prod").mkdir(exist_ok=True)
+    (cloud / "envs/prod/env.auto.tfvars").write_text('governance_mode = "legacy"\n')
     log = tmp_path / "calls"
     stub = tmp_path / "make-stub"
     stub.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\n")
@@ -849,13 +857,19 @@ def _stub_make(tmp_path, fail=None, result=None, result_path=None):
     return stub
 
 
+# These targets run the legacy flow: an env with no governance_mode was legacy
+# before deterministic became the default, so the env says so (last line, so
+# the saved-key edits above it are what the assertions compare).
+LEGACY_TAIL = 'governance_mode = "legacy"\n'
+
+
 def _run_target(tmp_path, target, env_name, *extra, fail=None, result=MASK_PASS,
                 env_text="enable_classification = true\n"):
     env_dir = tmp_path / env_name
     (env_dir / "generated").mkdir(parents=True, exist_ok=True)
     env_file = env_dir / "env.auto.tfvars"
     if not env_file.exists():
-        env_file.write_text(env_text)
+        env_file.write_text(env_text if "governance_mode" in env_text else env_text + LEGACY_TAIL)
     stub = _stub_make(tmp_path, fail, result, env_dir / "generated/.verify_access.json")
     result = subprocess.run(
         ["make", target, f"ENV={env_name}", f"ENV_DIR={env_dir}", f"MAKE={stub}", *extra],
@@ -885,7 +899,7 @@ def test_pass_without_mask_proof_never_saves_the_key(tmp_path, target, env_name,
     result, env_file = _run_target(tmp_path, target, env_name, "VERIFY_KEY_COLUMN=customer_id", result=proof)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert env_file.read_text() == "enable_classification = true\n"
+    assert env_file.read_text() == "enable_classification = true\n" + LEGACY_TAIL
     assert "VERIFY_KEY_COLUMN=customer_id not saved: verify-access proved no mask check paired by it" in result.stdout
 
 
@@ -894,14 +908,14 @@ def test_failed_verify_never_saves_the_key(tmp_path, target, env_name):
     result, env_file = _run_target(tmp_path, target, env_name, "VERIFY_KEY_COLUMN=customer_id", fail="_verify-access-gate")
 
     assert result.returncode != 0
-    assert env_file.read_text() == "enable_classification = true\n"
+    assert env_file.read_text() == "enable_classification = true\n" + LEGACY_TAIL
 
 
 def test_run_without_a_key_leaves_the_saved_one(tmp_path):
     result, env_file = _run_target(tmp_path, "rehearse", "dev", env_text='verify_key_column = "account_id"\n')
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert env_file.read_text() == 'verify_key_column = "account_id"\n'
+    assert env_file.read_text() == 'verify_key_column = "account_id"\n' + LEGACY_TAIL
 
 
 def test_different_explicit_key_updates_the_saved_one_with_a_note(tmp_path):
@@ -909,7 +923,7 @@ def test_different_explicit_key_updates_the_saved_one_with_a_note(tmp_path):
                                    env_text='verify_key_column = "account_id"  # pairs rows\nx = 1\n')
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert env_file.read_text() == 'verify_key_column = "customer_id"  # pairs rows\nx = 1\n'
+    assert env_file.read_text() == 'verify_key_column = "customer_id"  # pairs rows\nx = 1\n' + LEGACY_TAIL
     assert "changed from 'account_id' to 'customer_id' (the VERIFY_KEY_COLUMN you passed)" in result.stdout
 
 

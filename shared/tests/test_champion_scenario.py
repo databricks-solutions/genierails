@@ -27,6 +27,11 @@ import run_parallel_tests as rpt  # noqa: E402
 from access_tier_groups import persist_access_tier_groups  # noqa: E402
 from scripts import environment_lock as env_lock  # noqa: E402
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 SPACE_ID = "01champion0dev"
 WAREHOUSE = "wh0champion"
 DEV_TABLES = [f"dev_fin.finance.{t}" for t in rit.CHAMPION_TABLES]
@@ -428,10 +433,10 @@ def test_real_generate_commits_the_id_only_agents_tables_before_promotion(tmp_pa
     # An inline agent given by ID (no agent file). A deterministic agent must name
     # its acl_groups (decision 4); make generate then proposes table_readers for its tables.
     assert template.count("\ngenie_spaces = []\n") == 1
-    (dev / "env.auto.tfvars").write_text(template.replace(
+    (dev / "env.auto.tfvars").write_text(_legacy(template.replace(
         "\ngenie_spaces = []\n",
         f'\ngenie_spaces = [{{ genie_space_id = "{SPACE_ID}", acl_groups = ["analyst"] }}]\n').replace(
-        '"<your-deployer-principal-id>"', '"d0000000-0000-0000-0000-00000000d001"'))
+        '"<your-deployer-principal-id>"', '"d0000000-0000-0000-0000-00000000d001"')))
     (dev / "agents" / rit.SETUP_AGENT_FILE).unlink()  # README: with the inline list, delete setup's agent file
     (dev / "auth.auto.tfvars").write_text(
         'databricks_workspace_host = "https://dev.example.invalid"\n'
@@ -456,6 +461,9 @@ def test_real_generate_commits_the_id_only_agents_tables_before_promotion(tmp_pa
     prod = cloud / "envs" / "prod"
     for sub in ("generated", "data_access"):
         (prod / sub).mkdir(parents=True, exist_ok=True)
+    # A legacy destination, like dev (an env with no env file is deterministic).
+    if not (prod / "env.auto.tfvars").exists():
+        (prod / "env.auto.tfvars").write_text('governance_mode = "legacy"\n')
     remap = subprocess.run([sys.executable, str(SHARED / "scripts" / "remap_env_config.py"), str(dev), str(prod),
                             "dev_fin=prod_fin"], capture_output=True, text=True)
     assert remap.returncode == 0, remap.stdout + remap.stderr

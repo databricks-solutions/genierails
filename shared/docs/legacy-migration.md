@@ -2,8 +2,10 @@
 
 An env that GenieRails deployed in legacy mode (AI-drafted masks on
 `gr_treatment`) moves to deterministic governance by committing the opt-in and
-running the normal stages. An env that never opts in is untouched: its plans
-show no change. Design: [deterministic-governance.md, section 8](design/deterministic-governance.md#8-migration-for-existing-deployments).
+running the normal stages. An env that keeps `governance_mode = "legacy"` is
+untouched: its plans show no change beyond the deprecation warning. Legacy is
+no longer the default, so a legacy env must set it explicitly before upgrading
+([upgrading a legacy env](legacy-mode.md#upgrading-a-legacy-env)). Design: [deterministic-governance.md, section 8](design/deterministic-governance.md#8-migration-for-existing-deployments).
 
 ```bash
 make migrate-plan ENV=prod        # 1. read-only dry run on the live env; proposes table_readers

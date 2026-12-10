@@ -1,3 +1,8 @@
+variables {
+  # No governance_mode was legacy before deterministic became the default.
+  governance_mode = "legacy"
+}
+
 mock_provider "databricks" {
   alias = "account"
 }

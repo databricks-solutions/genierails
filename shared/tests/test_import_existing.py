@@ -12,6 +12,11 @@ import pytest
 from tests import fake_uc
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 SCRIPT = Path(__file__).parents[1] / "scripts/import_existing.sh"
 
 
@@ -72,7 +77,7 @@ def test_stale_tag_lookup_fails_closed(
         'tag_assignments = [{ entity_type = "tables", entity_name = "cat.sch.tbl", '
         'tag_key = "sensitivity", tag_value = "pii" }]\n'
     )
-    (tmp_path / "env.auto.tfvars").write_text('sql_warehouse_id = "wh"\n')
+    (tmp_path / "env.auto.tfvars").write_text(_legacy('sql_warehouse_id = "wh"\n'))
 
     calls = []
 
@@ -178,7 +183,7 @@ def _layer(tmp_path, env_file=None, abac=STALE_TREATMENT):
     data_access = tmp_path / "env" / "data_access"
     data_access.mkdir(parents=True)
     if env_file is not None:
-        (tmp_path / "env" / "env.auto.tfvars").write_text(env_file)
+        (tmp_path / "env" / "env.auto.tfvars").write_text(_legacy(env_file))
     (data_access / "abac.auto.tfvars").write_text(abac)
     return data_access
 
@@ -439,7 +444,7 @@ def test_apply_recorded_refuses_an_entry_the_recorder_never_writes_before_any_ca
 
 def test_the_check_accepts_every_shape_the_recorder_writes(tmp_path):
     from scripts import import_record
-    (tmp_path / "env.auto.tfvars").write_text('sql_warehouse_id = "wh"\n')
+    (tmp_path / "env.auto.tfvars").write_text(_legacy('sql_warehouse_id = "wh"\n'))
     imports = [
         ('module.data_access.databricks_policy_info.policies["mask_ssn"]', "CATALOG,cat,cat_mask_ssn"),
         (TAG_IMPORT, "tables,cat.sch.tbl,owner"),
@@ -650,7 +655,7 @@ def test_account_group_import_runs_only_when_groups_are_managed(tmp_path, manage
     account = tmp_path / "account"
     account.mkdir()
     (account / "abac.auto.tfvars").write_text('groups = { tier_a = {} }\n')
-    (account / "env.auto.tfvars").write_text(f"manage_groups = {manage_groups}\n")
+    (account / "env.auto.tfvars").write_text(_legacy(f"manage_groups = {manage_groups}\n"))
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     # Stand-in for the group lookup: print one name:id pair.
@@ -674,7 +679,7 @@ def test_run_by_hand_the_runner_gets_envs_dir_from_the_env_dir(tmp_path):
     envs = tmp_path / "azure" / "envs"
     data_access = envs / "dev" / "data_access"
     data_access.mkdir(parents=True)
-    (envs / "dev" / "env.auto.tfvars").write_text('sql_warehouse_id = "wh"\n')
+    (envs / "dev" / "env.auto.tfvars").write_text(_legacy('sql_warehouse_id = "wh"\n'))
     (data_access / "abac.auto.tfvars").write_text(STALE_TREATMENT)
     fake = fake_uc.install(tmp_path, LIVE)
     log = tmp_path / "envs_dir.log"

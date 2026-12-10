@@ -18,6 +18,11 @@ from scripts import policy_generations as pg
 from scripts import staged_policy_apply as spa
 from tests.test_staged_policy_apply import harness, live_state, released, write_env  # noqa: F401
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 # A treatment change: a new generation, so create -> verify -> switch -> verify -> grant.
 CHANGE = {"email_partial": {"partial": "redacted"}}
 
@@ -143,7 +148,7 @@ def test_hooks_never_plan_or_apply_anything_but_the_saved_plan(harness, tmp_path
 def test_legacy_envs_plan_and_apply_nothing(tmp_path):
     env_dir = tmp_path / "envs" / "dev"
     env_dir.mkdir(parents=True)
-    (env_dir / "env.auto.tfvars").write_text('genie_space_id = "x"\n')
+    (env_dir / "env.auto.tfvars").write_text(_legacy('genie_space_id = "x"\n'))
     calls = []
     controller = spa.Controller(env_dir, "dev", run=lambda *a, **k: calls.append(a))
     assert controller.plan(tmp_path / "out") == 0 and controller.apply_saved(tmp_path / "out") == 0

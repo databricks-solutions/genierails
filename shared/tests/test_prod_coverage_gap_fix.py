@@ -26,6 +26,11 @@ from pathlib import Path
 import hcl2
 import pytest
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 pytestmark = pytest.mark.gnu_make
 
 REPO = Path(__file__).resolve().parents[2]
@@ -197,7 +202,7 @@ class Repo:
             text = f'uc_tables = ["{table}"]\nsql_warehouse_id = "wh"\n'
             if env == "prod":
                 text += 'promote_from = "dev"\ncatalog_map = { dev_fin = "prod_fin" }\n'
-            (self.envs / env / "env.auto.tfvars").write_text(text)
+            (self.envs / env / "env.auto.tfvars").write_text(_legacy(text))
         (self.envs / "dev" / "agents" / "my_agent.auto.tfvars").unlink()  # governance only: no agent
         (self.envs / "dev" / "generated" / "abac.auto.tfvars").write_text(DEV_ABAC)
         (self.envs / "dev" / "generated" / "masking_functions.sql").write_text(DEV_SQL)

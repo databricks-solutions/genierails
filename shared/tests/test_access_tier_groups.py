@@ -46,7 +46,7 @@ def _dev_env(tmp_path, groups=None, genie_space_id=AGENT_ID):
     # defaults (agent files) have their own contract tests.
     text = TEMPLATE.read_text().replace(
         "genie_spaces = []", f'genie_spaces = [\n  {{ genie_space_id = "{genie_space_id}" }},\n]')
-    text = text.replace('governance_mode = "deterministic"\n', "")
+    text = text.replace('governance_mode = "deterministic"\n', 'governance_mode = "legacy"\n')
     text = text.replace('deployer_principal_id = "<your-deployer-principal-id>"\n', "")
     text = text.replace(
         'access_tier_groups = ["<most-privileged-group>", "<least-privileged-group>"]',
@@ -426,6 +426,12 @@ def test_placeholder_guard_runs_before_group_resolution(tmp_path, monkeypatch, c
 
 # ── promotion: prod consumes the same tiers ──────────────────────────────────
 
+def _legacy_dest(dest):
+    """A legacy destination must say so: an env with no governance_mode is deterministic."""
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "env.auto.tfvars").write_text('governance_mode = "legacy"\n')
+
+
 def _promote(monkeypatch, source, dest):
     monkeypatch.setattr(sys, "argv", [
         "remap_env_config.py", str(source), str(dest), "dev_catalog=prod_catalog",
@@ -440,9 +446,11 @@ def test_promote_carries_access_tier_groups_and_prod_generate_uses_them(
     dest = tmp_path / "envs" / "prod"
     source.mkdir(parents=True)
     (source / "env.auto.tfvars").write_text(
+        'governance_mode = "legacy"\n'
         'genie_spaces = []\nuc_tables = ["dev_catalog.s.t"]\n'
         'access_tier_groups = ["payments_ops", "regional_analysts", "viewers"]\n'
     )
+    _legacy_dest(dest)
     _promote(monkeypatch, source, dest)
 
     prod_cfg = hcl2.loads((dest / "env.auto.tfvars").read_text())
@@ -470,8 +478,10 @@ def test_promote_without_the_setting_writes_none(tmp_path, monkeypatch):
     source = tmp_path / "dev"
     source.mkdir()
     (source / "env.auto.tfvars").write_text(
+        'governance_mode = "legacy"\n'
         'genie_spaces = []\nuc_tables = ["dev_catalog.s.t"]\n'
     )
+    _legacy_dest(tmp_path / "prod")
     _promote(monkeypatch, source, tmp_path / "prod")
 
     text = (tmp_path / "prod" / "env.auto.tfvars").read_text()
@@ -486,8 +496,9 @@ def test_repromote_preserves_differing_destination_tiers(tmp_path, monkeypatch):
     (source / "env.auto.tfvars").write_text(
         'genie_spaces = []\nuc_tables = ["dev_catalog.s.t"]\n'
         'access_tier_groups = ["a", "b"]\n'
+        'governance_mode = "legacy"\n'
     )
-    (dest / "env.auto.tfvars").write_text('access_tier_groups = ["stale"]\n')
+    (dest / "env.auto.tfvars").write_text('governance_mode = "legacy"\naccess_tier_groups = ["stale"]\n')
     _promote(monkeypatch, source, dest)
 
     assert hcl2.loads((dest / "env.auto.tfvars").read_text())["access_tier_groups"] == ["stale"]
@@ -499,13 +510,15 @@ def test_promote_rejects_a_malformed_source_setting(tmp_path, monkeypatch, capsy
     (source / "env.auto.tfvars").write_text(
         'genie_spaces = []\nuc_tables = ["dev_catalog.s.t"]\n'
         'access_tier_groups = "payments_ops"\n'
+        'governance_mode = "legacy"\n'
     )
+    _legacy_dest(tmp_path / "prod")
     with pytest.raises(SystemExit) as excinfo:
         _promote(monkeypatch, source, tmp_path / "prod")
 
     assert excinfo.value.code == 1
     assert "access_tier_groups" in capsys.readouterr().out
-    assert not (tmp_path / "prod" / "env.auto.tfvars").exists()
+    assert (tmp_path / "prod" / "env.auto.tfvars").read_text() == 'governance_mode = "legacy"\n'  # nothing written
 
 
 def test_promoted_lines_render_valid_hcl(tmp_path):

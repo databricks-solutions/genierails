@@ -392,7 +392,7 @@ def main():
     try:
         cfg = load_hcl(Path(source_env_dir) / "env.auto.tfvars")
         spaces = cfg.get("genie_spaces", [])
-        pure = cfg.get("governance_mode") == "deterministic"
+        pure = cfg.get("governance_mode", "deterministic") == "deterministic"
         effective_tables = resolve_footprint(source_env_dir, discovered=not pure)
         discovered_tables, discovered_agents = (
             ([], {}) if pure else load_discovered_footprint(source_env_dir)
@@ -696,7 +696,7 @@ def main():
     # promotion writes go through the destination's env-owned group_map (a dev
     # group with no mapping keeps its name). raw_exempt_principals are never
     # mapped: the source's stay out of the mapping, the destination keeps its own.
-    dest_deterministic = preserved_mode == "deterministic"
+    dest_deterministic = (preserved_mode or "deterministic") == "deterministic"
     map_errors = _group_map_errors(dest_cfg)
     everyone_exempt = [p for p in dest_cfg.get("raw_exempt_principals") or [] if _is_everyone(p)]
     if dest_deterministic and everyone_exempt:

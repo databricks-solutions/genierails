@@ -74,6 +74,11 @@ json.dump(state, open(path, "w"), indent=1, sort_keys=True)
 '''
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 # -- a legacy deployment ---------------------------------------------------------
 def _resource(rtype, name, instances, module="module.data_access"):
     return {"module": module, "mode": "managed", "type": rtype, "name": name,
@@ -191,7 +196,7 @@ def _snapshot_files(root: Path) -> dict[str, str]:
 
 # -- legacy envs that never opt in -------------------------------------------------
 def test_an_env_that_never_opts_in_is_untouched(env_dir, capsys):
-    (env_dir / "env.auto.tfvars").write_text('genie_space_id = "s1"\n')  # governance_mode unset: legacy
+    (env_dir / "env.auto.tfvars").write_text(_legacy('genie_space_id = "s1"\n'))  # an explicitly legacy env
     before = _snapshot_files(env_dir)
     calls = []
     controller = spa.Controller(env_dir, ENV, run=lambda *a, **k: calls.append(a))
@@ -205,7 +210,7 @@ def test_an_env_that_never_opts_in_is_untouched(env_dir, capsys):
 
 
 def test_the_dry_run_before_opting_in_proposes_table_readers_from_todays_grants(env_dir, tmp_path):
-    (env_dir / "env.auto.tfvars").write_text('access_tier_groups = ["raw", "regional"]\n')
+    (env_dir / "env.auto.tfvars").write_text(_legacy('access_tier_groups = ["raw", "regional"]\n'))
     write_legacy_state(env_dir, grants=("regional", "masked", "bi-sp"))
     lines, data = migration.report(env_dir, ENV)
     assert data["proposed_table_readers"] == {"cat.sch.t": ["bi-sp", "masked", "regional"]}
@@ -222,7 +227,7 @@ def test_the_dry_run_before_opting_in_a_promoted_env_points_at_promote_to(tmp_pa
     env_dir = tmp_path / "envs" / "prod"
     env_dir.mkdir(parents=True)
     write_legacy_state(env_dir)
-    (env_dir / "env.auto.tfvars").write_text('access_tier_groups = ["raw", "regional"]\n')
+    (env_dir / "env.auto.tfvars").write_text(_legacy('access_tier_groups = ["raw", "regional"]\n'))
     lines, data = migration.report(env_dir, "prod")
     text = " ".join(" ".join(lines).split())
     # promote-to brings table_readers and acl_groups from dev (docs/legacy-migration.md), never make generate.
@@ -850,7 +855,7 @@ def test_every_legacy_apply_path_refuses_after_an_interrupted_adoption(cutover, 
     _crash_after_one_move(legacy_dir, monkeypatch)
     if not marker:
         migration.record_path(legacy_dir).unlink()
-    (legacy_dir / "env.auto.tfvars").write_text(LEGACY)  # governance_mode back to legacy
+    (legacy_dir / "env.auto.tfvars").write_text(_legacy(LEGACY))  # governance_mode back to legacy
     result, calls = run(tmp_path, side_door_envs, target, "legacy")
     assert result.returncode != 0, result.stdout + result.stderr
     assert f"make {target} refused: ENV=legacy was migrated to deterministic governance" in result.stderr

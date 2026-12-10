@@ -62,7 +62,7 @@ def validation_errors(cfg: Mapping) -> list[str]:
     value = cfg.get(SETTING)
     if value is None:
         return []
-    if cfg.get("governance_mode", "legacy") != "deterministic":
+    if cfg.get("governance_mode", "deterministic") != "deterministic":
         return [f'{SETTING} applies only with governance_mode = "deterministic"']
     if not isinstance(value, dict) or not all(
             isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip() for k, v in value.items()):
@@ -356,7 +356,7 @@ def main(argv: list[str] | None = None, lister: Callable[[Path], Iterable[str]] 
         from agent_files import merged_config
 
         cfg = merged_config(args.env_dir)
-        if cfg.get("governance_mode", "legacy") != "deterministic":
+        if cfg.get("governance_mode", "deterministic") != "deterministic":
             return 0
         if args.command == "record":
             record_applied(args.env_dir, cfg)

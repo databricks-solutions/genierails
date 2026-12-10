@@ -265,11 +265,13 @@ run "untouched_legacy_apply" {{
   }}
 }}
 
-# An env that never opts in: the current code plans no change.
+# An env that never opts in (it sets governance_mode = "legacy" before upgrading,
+# as deterministic is the default): the current code plans no change.
 run "untouched_replan" {{
   state_key = "untouched"
   command   = plan
 {providers}  variables {{
+    governance_mode = "legacy"
     {legacy_vars}
     column_mask_empty_using_policies = {_hcl_value([LEGACY_POLICY['name']])}
   }}

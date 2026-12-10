@@ -46,6 +46,7 @@ def _env(tmp_path, data_dir, refreshed_at):
     env = tmp_path / "env"
     (env / "data_access").mkdir(parents=True)
     (env / "abac.auto.tfvars").write_text(
+        'governance_mode = "legacy"\n'  # the legacy CAN_RUN path (no line: deterministic)
         'databricks_account_id = "account"\ndatabricks_client_id = "sp"\n'
         'databricks_client_secret = "secret"\ndatabricks_workspace_id = "123"\n'
         'databricks_workspace_host = "https://example.invalid"\nsql_warehouse_id = "warehouse"\n'

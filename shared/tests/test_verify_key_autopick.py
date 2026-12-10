@@ -50,6 +50,11 @@ import remap_env_config  # noqa: E402
 import resolve_env_config  # noqa: E402
 import saved_settings  # noqa: E402
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 SALT = "autopick-test-salt"
 ANALYSTS = "analysts"   # masked tier
 OPS = "ops"             # unmasked tier
@@ -827,12 +832,17 @@ def _stub_make(tmp_path, result_path, *, result=None, fail=None):
     return stub, log
 
 
+# These targets run the legacy flow: an env with no governance_mode is
+# deterministic, so the env says legacy (last line, below what is saved).
+LEGACY_TAIL = 'governance_mode = "legacy"\n'
+
+
 def _run_make(tmp_path, target, env_name, *extra, result=None, fail=None, cloud="aws"):
     env_dir = tmp_path / env_name
     (env_dir / "generated").mkdir(parents=True, exist_ok=True)
     env_file = env_dir / "env.auto.tfvars"
     if not env_file.exists():
-        env_file.write_text("enable_classification = true\n")
+        env_file.write_text("enable_classification = true\n" + LEGACY_TAIL)
     stub, log = _stub_make(tmp_path, env_dir / "generated/.verify_access.json", result=result, fail=fail)
     account = tmp_path / "account"
     account.mkdir(exist_ok=True)
@@ -865,7 +875,7 @@ def test_rehearse_with_no_key_saves_the_proven_map(tmp_path, cloud):
                          ids=["not-passed", "verify-failed"])
 def test_rehearse_saves_no_map_without_a_passing_proof(tmp_path, result, fail):
     proc, env_file, _ = _run_make(tmp_path, "rehearse", "dev", result=result, fail=fail)
-    assert env_file.read_text() == "enable_classification = true\n"
+    assert env_file.read_text() == "enable_classification = true\n" + LEGACY_TAIL
 
 
 # ── 5. release: the admin key check runs before anything is applied ─────────
@@ -896,7 +906,7 @@ def test_release_key_check_refuses_before_apply(tmp_path, cloud):
     assert names[-1] == "verify-access-keys", names
     assert "apply" not in names and "audit-rulebook" not in names and "_verify-access-gate" not in names
     assert "release: no provable row-pairing key for every masked table (above); nothing was applied." in proc.stderr
-    assert env_file.read_text() == "enable_classification = true\n"
+    assert env_file.read_text() == "enable_classification = true\n" + LEGACY_TAIL
 
 
 @pytest.mark.parametrize("cloud", ["aws", "azure"])
@@ -920,7 +930,7 @@ def _make_n(target, *extra, cloud="aws", env_dir=None):
 def test_verify_access_keys_target_is_admin_only_and_reads_the_map(tmp_path, cloud):
     env_dir = tmp_path / "prod"
     env_dir.mkdir()
-    (env_dir / "env.auto.tfvars").write_text("")
+    (env_dir / "env.auto.tfvars").write_text(_legacy(""))
     proc = _make_n("verify-access-keys", "ENV=prod", f"ENV_DIR={env_dir}", cloud=cloud)
     assert proc.returncode == 0, proc.stderr
     line = next(l for l in proc.stdout.splitlines() if "verify_effective_access.py" in l)
@@ -940,19 +950,19 @@ def test_verify_access_passes_the_per_table_map():
 
 
 def test_resolve_warehouse_allow_unset_only_relaxes_the_unset_case(tmp_path):
-    (tmp_path / "env.auto.tfvars").write_text("")
+    (tmp_path / "env.auto.tfvars").write_text(_legacy(""))
     assert resolve_env_config.resolve_warehouse(tmp_path, allow_unset=True) == ""
     with pytest.raises(ValueError, match="no SQL warehouse could be resolved"):
         resolve_env_config.resolve_warehouse(tmp_path)
     (tmp_path / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ sql_warehouse_id = "a" }, { sql_warehouse_id = "b" }]\n')
+        _legacy('genie_spaces = [{ sql_warehouse_id = "a" }, { sql_warehouse_id = "b" }]\n'))
     with pytest.raises(ValueError, match="ambiguous"):
         resolve_env_config.resolve_warehouse(tmp_path, allow_unset=True)
 
 
 def test_release_mask_proof_needs_no_key_but_still_proves_every_masked_column(tmp_path, capsys):
     env_dir = _prod(tmp_path)
-    (env_dir / "env.auto.tfvars").write_text("")
+    (env_dir / "env.auto.tfvars").write_text(_legacy(""))
     assert rh.require_mask_proof(env_dir, "prod", "", "") == 0
     account = tmp_path / "account.auto.tfvars"
     account.write_text("groups = {}\n")
@@ -967,10 +977,10 @@ def test_release_mask_proof_needs_no_key_but_still_proves_every_masked_column(tm
 def _promote(tmp_path, monkeypatch, source_text, dest_text=None):
     source, dest = tmp_path / "dev", tmp_path / "prod"
     source.mkdir()
-    (source / "env.auto.tfvars").write_text('uc_tables = ["dev_cat.sch.customers"]\n' + source_text)
+    (source / "env.auto.tfvars").write_text(_legacy('uc_tables = ["dev_cat.sch.customers"]\n' + source_text))
     if dest_text is not None:
         dest.mkdir()
-        (dest / "env.auto.tfvars").write_text(dest_text)
+        (dest / "env.auto.tfvars").write_text(_legacy(dest_text))
     monkeypatch.setattr(sys, "argv", ["remap_env_config.py", str(source), str(dest), "dev_cat=prod_cat"])
     remap_env_config.main()
     return hcl2.loads((dest / "env.auto.tfvars").read_text())
@@ -991,7 +1001,8 @@ def test_promote_keeps_the_destination_map_when_the_source_has_none(tmp_path, mo
 
 
 def test_promote_writes_no_map_when_neither_env_has_one(tmp_path, monkeypatch):
-    assert "verify_key_columns" not in _promote(tmp_path, monkeypatch, "")
+    # dest_text="": a legacy destination (no env file at all is deterministic).
+    assert "verify_key_columns" not in _promote(tmp_path, monkeypatch, "", dest_text="")
 
 
 # ── 7. Terraform: the setting is declared where env.auto.tfvars is read ─────

@@ -24,6 +24,11 @@ sys.path.insert(0, str(SHARED))
 from scripts import coverage_gate as cg  # noqa: E402
 from tests.terraform_helpers import tf, tf_env, tf_init  # noqa: E402
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 TABLE = "cat.sch.customers"
 GENIE_SCRIPT = SHARED / "scripts" / "genie_space.sh"
 
@@ -146,7 +151,7 @@ def _env_dir(tmp_path):
     (env / "data_access").mkdir(parents=True)
     (env / "data_access" / "abac.auto.tfvars").write_text("tag_assignments = []\n")
     (env / "data_access" / "masking_functions.sql").write_text("-- masks\n")
-    (env / "env.auto.tfvars").write_text(f'uc_tables = ["{TABLE}"]\n')
+    (env / "env.auto.tfvars").write_text(_legacy(f'uc_tables = ["{TABLE}"]\n'))
     (env / "auth.auto.tfvars").write_text('databricks_workspace_host = "https://example.invalid"\n')
     return env
 

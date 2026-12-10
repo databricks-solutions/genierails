@@ -52,7 +52,7 @@ def _load_hcl(path: Path) -> dict:
 def validation_errors(cfg: Mapping) -> list[str]:
     """Required in deterministic mode; when set, an application ID (never everyone)."""
     value = cfg.get(SETTING)
-    deterministic = cfg.get("governance_mode", "legacy") == "deterministic"
+    deterministic = cfg.get("governance_mode", "deterministic") == "deterministic"
     if value is None or value == "":
         if deterministic:
             return [f"{SETTING} is required in deterministic mode: set it to the application ID of the "
@@ -87,7 +87,7 @@ def promotion_deployers(source_env_dir: Path, dest_env_dir: Path, policies: list
     deployer. Raises when a policy does and the destination has no valid ID.
     """
     source_cfg = _load_hcl(Path(source_env_dir) / "env.auto.tfvars")
-    if source_cfg.get("governance_mode", "legacy") != "deterministic":
+    if source_cfg.get("governance_mode", "deterministic") != "deterministic":
         return None
     source = committed(source_env_dir)
     named = source and any(isinstance(policy, dict) and source in (policy.get("except_principals") or [])
@@ -107,7 +107,7 @@ def apply_problems(env_dir: Path) -> list[str]:
     """Why a deterministic env can't be applied with its auth.auto.tfvars SP ([] when it can)."""
     env_dir = Path(env_dir)
     cfg = _load_hcl(env_dir / "env.auto.tfvars")
-    if cfg.get("governance_mode", "legacy") != "deterministic":
+    if cfg.get("governance_mode", "deterministic") != "deterministic":
         return []
     errors = validation_errors(cfg)
     if errors:

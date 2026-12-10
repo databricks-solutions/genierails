@@ -213,7 +213,7 @@ def legacy_generation(dep: Mapping) -> dict:
 # -- where a migration stands -------------------------------------------------
 
 def deterministic(env_dir: Path) -> bool:
-    return _load_hcl(Path(env_dir) / "env.auto.tfvars").get("governance_mode", "legacy") == "deterministic"
+    return _load_hcl(Path(env_dir) / "env.auto.tfvars").get("governance_mode", "deterministic") == "deterministic"
 
 
 def record_path(env_dir: Path) -> Path:

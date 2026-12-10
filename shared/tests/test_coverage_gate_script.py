@@ -26,6 +26,11 @@ sys.path.insert(0, str(SHARED))
 from scripts import coverage_gate as cg  # noqa: E402
 from tests.terraform_helpers import shared_copy, tf, tf_env, tf_init  # noqa: E402
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 RUNNER = SHARED / "scripts" / "terraform_layer.sh"
 # What Terraform runs from: live_like_env points this (and RUNNER) at a copy,
 # so real roots never get a lock file or state written by a test.
@@ -53,7 +58,7 @@ def env_dir(tmp_path):
     (env / "data_access").mkdir(parents=True)
     (env / "data_access" / "abac.auto.tfvars").write_text("tag_assignments = []\n")
     (env / "data_access" / "masking_functions.sql").write_text("-- masks\n")
-    (env / "env.auto.tfvars").write_text(f'uc_tables = ["{TABLE}"]\n')
+    (env / "env.auto.tfvars").write_text(_legacy(f'uc_tables = ["{TABLE}"]\n'))
     (env / "auth.auto.tfvars").write_text('databricks_workspace_host = "https://example.invalid"\n')
     (env / "data_access" / "auth.auto.tfvars").symlink_to("../auth.auto.tfvars")
     (env / "data_access" / "env.auto.tfvars").symlink_to("../env.auto.tfvars")
@@ -158,7 +163,7 @@ def _state(env_dir, tables):
     ],
 )
 def test_live_refresh_mode_before_a_gated_plan(tmp_path, env, flags, generated, expected):
-    (tmp_path / "env.auto.tfvars").write_text(env)
+    (tmp_path / "env.auto.tfvars").write_text(_legacy(env))
     (tmp_path / "data_access").mkdir()
     (tmp_path / "data_access" / "abac.auto.tfvars").write_text("tag_assignments = []\n")
     if generated:
@@ -170,12 +175,12 @@ def test_live_refresh_mode_before_a_gated_plan(tmp_path, env, flags, generated, 
 @pytest.mark.parametrize("env", ["", "enable_classification = true\n", "business_access_enabled = true\n"])
 def test_no_live_refresh_without_any_governance_config(tmp_path, env):
     # Genie-only envs have nothing the gate could grant through.
-    (tmp_path / "env.auto.tfvars").write_text(env)
+    (tmp_path / "env.auto.tfvars").write_text(_legacy(env))
     assert cg.needs_derive(tmp_path, "")[0] == "none"
 
 
 def test_needs_derive_cli_accepts_the_flags_make_passes(tmp_path, capsys):
-    (tmp_path / "env.auto.tfvars").write_text("enable_classification = true\n")
+    (tmp_path / "env.auto.tfvars").write_text(_legacy("enable_classification = true\n"))
     (tmp_path / "generated").mkdir()
     (tmp_path / "generated" / "abac.auto.tfvars").write_text("tag_assignments = []\n")
     assert cg.main(["needs-derive", "--env-dir", str(tmp_path),
@@ -184,7 +189,7 @@ def test_needs_derive_cli_accepts_the_flags_make_passes(tmp_path, capsys):
 
 
 def test_needs_derive_fails_on_unparseable_env(tmp_path):
-    (tmp_path / "env.auto.tfvars").write_text("business_access_enabled = = true\n")
+    (tmp_path / "env.auto.tfvars").write_text(_legacy("business_access_enabled = = true\n"))
     assert cg.main(["needs-derive", "--env-dir", str(tmp_path)]) == 2
 
 
@@ -251,7 +256,7 @@ def test_unreadable_state_fails_closed(env_dir):
 
 @pytest.mark.parametrize("flags", ["", "-var=business_access_enabled=false"])
 def test_gate_always_runs_and_the_retired_flag_cannot_skip_it(env_dir, stub_runner, stub_validator, flags):
-    (env_dir / "env.auto.tfvars").write_text(f'uc_tables = ["{TABLE}"]\nbusiness_access_enabled = false\n')
+    (env_dir / "env.auto.tfvars").write_text(_legacy(f'uc_tables = ["{TABLE}"]\nbusiness_access_enabled = false\n'))
     runner, _log = stub_runner(_inputs())
     record = stub_validator(1)
     assert cg.run_gate(env_dir, "prod", runner, flags, False) == 1
@@ -564,7 +569,7 @@ def live_like_env(tmp_path, plugin_cache, monkeypatch):
         'databricks_workspace_host = "https://example.invalid"\n'
     )
     (env / "env.auto.tfvars").write_text(
-        f'uc_tables = ["{TABLE}"]\nsql_warehouse_id = "warehouse"\nbusiness_access_enabled = true\n'
+        _legacy(f'uc_tables = ["{TABLE}"]\nsql_warehouse_id = "warehouse"\nbusiness_access_enabled = true\n')
     )
     os.symlink("../auth.auto.tfvars", layer / "auth.auto.tfvars")
     os.symlink("../env.auto.tfvars", layer / "env.auto.tfvars")
@@ -937,6 +942,7 @@ run "state" {{
 run "can_run" {{
   command = plan
   variables {{
+    governance_mode           = "legacy"
     env_dir                   = "{env}"
     databricks_account_id     = "account"
     databricks_client_id      = "service-principal"

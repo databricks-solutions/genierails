@@ -25,6 +25,11 @@ from mask_library import load_library
 from scripts import ai_helpers
 from scripts.live_mask_library import TO_JSON_OPTIONS
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / "shared"
 ENDPOINT = "databricks-claude-sonnet-4-6"
@@ -83,20 +88,20 @@ def envs(tmp_path):
     (dev / "generated").mkdir(parents=True)
     (dev / "agents").mkdir()
     (dev / "ddl").mkdir()
-    (dev / "env.auto.tfvars").write_text(DEV_ENV)
+    (dev / "env.auto.tfvars").write_text(_legacy(DEV_ENV))
     (dev / "generated" / "abac.auto.tfvars").write_text("groups = {}\n")
     (dev / "agents" / "Payments.auto.tfvars").write_text(AGENT_SETTINGS)
     (dev / "agents" / "Payments.space.json").write_text(json.dumps(CAPTURE))
     (dev / "ddl" / "_fetched.sql").write_text(DDL)
     prod = envs / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(DEV_ENV.replace("d001", "d002"))
+    (prod / "env.auto.tfvars").write_text(_legacy(DEV_ENV.replace("d001", "d002")))
     staging = envs / "staging"
     staging.mkdir()
-    (staging / "env.auto.tfvars").write_text(DEV_ENV + 'promote_from = "dev"\n')
+    (staging / "env.auto.tfvars").write_text(_legacy(DEV_ENV + 'promote_from = "dev"\n'))
     for name in ("qa", "sandbox"):  # real, valid, non-promoted envs: still not dev
         (envs / name).mkdir()
-        (envs / name / "env.auto.tfvars").write_text(DEV_ENV)
+        (envs / name / "env.auto.tfvars").write_text(_legacy(DEV_ENV))
     return envs
 
 
@@ -154,7 +159,7 @@ def test_suggest_treatment_can_point_at_a_custom_mask(envs):
     (DEV_ENV, "Bad Name", "is not a class name"),
 ])
 def test_suggest_treatment_refuses_a_mapped_or_bad_class_before_the_model(envs, env_text, class_name, message):
-    (envs / "dev" / "env.auto.tfvars").write_text(env_text)
+    (envs / "dev" / "env.auto.tfvars").write_text(_legacy(env_text))
     model = FakeModel({})
     with pytest.raises(ai_helpers.Refused, match=re.escape(message)):
         _run(envs, "suggest-treatment", model, class_name=class_name)
@@ -374,7 +379,7 @@ def test_test_custom_mask_needs_a_warehouse_and_a_draft(envs):
     with pytest.raises(ai_helpers.Refused, match="run make draft-custom-mask"):
         ai_helpers.check_custom_mask(envs / "dev", "custom_postcode_area")
     _drafted_mask(envs)
-    (envs / "dev" / "env.auto.tfvars").write_text(DEV_ENV.replace('sql_warehouse_id = "wh-dev"\n', ""))
+    (envs / "dev" / "env.auto.tfvars").write_text(_legacy(DEV_ENV.replace('sql_warehouse_id = "wh-dev"\n', "")))
     with pytest.raises(ai_helpers.Refused, match="set sql_warehouse_id"):
         ai_helpers.check_custom_mask(envs / "dev", "custom_postcode_area")
 
@@ -384,7 +389,8 @@ def test_tag_treatments_cant_name_a_drafted_custom_mask(envs):
     assert ai_helpers.check_custom_mask(envs / "dev", "custom_postcode_area", (FakeWarehouse(answers), "wh"))["passed"]
     assert ai_helpers.passed_record(envs / "dev", "custom_postcode_area")
     # Even after the draft passes, tag_treatments can't name it until it is adopted.
-    errors = validate_config({"access_tier_groups": ["t1"], "tag_treatments": {"class.postcode": "custom_postcode_area"}})
+    errors = validate_config({"governance_mode": "legacy", "access_tier_groups": ["t1"],
+                              "tag_treatments": {"class.postcode": "custom_postcode_area"}})
     assert len(errors) == 1
     assert "'custom_postcode_area', which is not adopted in this env's custom_masks/" in errors[0]
     assert "make adopt-custom-mask ENV=dev TREATMENT=custom_postcode_area" in errors[0]
@@ -420,7 +426,7 @@ def test_every_helper_refuses_in_ci(envs, monkeypatch, command, extra, marker, v
 ])
 def test_every_helper_runs_only_in_dev(envs, command, extra, env, message):
     (envs / "account").mkdir()
-    (envs / "account" / "env.auto.tfvars").write_text("")
+    (envs / "account" / "env.auto.tfvars").write_text(_legacy(""))
     with pytest.raises(ai_helpers.Refused, match=re.escape(message)):
         ai_helpers.run(_args(envs, command, env=env, **extra), client_factory=_no_model)
 
@@ -454,14 +460,14 @@ def test_dev_must_be_this_checkouts_real_unpromoted_envs_dev(envs, tmp_path, cha
         envs.rename(elsewhere)
         envs.symlink_to(elsewhere)
     else:
-        (envs / "dev" / "env.auto.tfvars").write_text(DEV_ENV + 'promote_from = "qa"\n')
+        (envs / "dev" / "env.auto.tfvars").write_text(_legacy(DEV_ENV + 'promote_from = "qa"\n'))
     with pytest.raises(ai_helpers.Refused, match=re.escape(message)):
         ai_helpers.run(args, client_factory=_no_model)
 
 
 @pytest.mark.parametrize("command, extra", COMMANDS[:3])
 def test_drafting_without_an_endpoint_is_a_clear_error(envs, command, extra):
-    (envs / "dev" / "env.auto.tfvars").write_text(DEV_ENV.replace(f'ai_helper_endpoint = "{ENDPOINT}"\n', ""))
+    (envs / "dev" / "env.auto.tfvars").write_text(_legacy(DEV_ENV.replace(f'ai_helper_endpoint = "{ENDPOINT}"\n', "")))
     with pytest.raises(ai_helpers.Refused) as error:
         ai_helpers.run(_args(envs, command, **extra))
     message = str(error.value)
@@ -478,7 +484,7 @@ def test_the_model_client_itself_refuses_in_ci(monkeypatch, tmp_path):
 
 
 def test_ai_helper_endpoint_is_a_valid_env_setting_and_terraform_variable():
-    assert validate_config({"ai_helper_endpoint": ENDPOINT}) == []
+    assert validate_config({"governance_mode": "legacy", "ai_helper_endpoint": ENDPOINT}) == []
     for root in ("data_access", "workspace"):
         assert 'variable "ai_helper_endpoint"' in (SHARED / "roots" / root / "main.tf").read_text()
 

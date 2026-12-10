@@ -81,6 +81,7 @@ class Env:
 def data_access(tmp_path):
     env = Env(tmp_path, "data_access")
     (env.layer_dir / "abac.auto.tfvars").write_text(
+        'governance_mode = "legacy"\n'  # grants come from groups (no line: deterministic, table_readers)
         'sql_warehouse_id = "warehouse"\nuc_tables = ["cat.sch.customers"]\ngroups = { analysts = {} }\n')
     (env.layer_dir / "masking_functions.sql").write_text("")
     return env

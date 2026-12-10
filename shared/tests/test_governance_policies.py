@@ -489,7 +489,7 @@ def test_governance_only_env_skips_the_workspace_layer(tmp_path, target):
 
 
 @pytest.mark.parametrize("env_text", [
-    'uc_tables = ["cat.sch.t"]\n',  # legacy
+    'governance_mode = "legacy"\nuc_tables = ["cat.sch.t"]\n',  # legacy
     'governance_mode = "deterministic"\ngenie_spaces = [{ name = "a", genie_space_id = "x", acl_groups = [] }]\n',
 ])
 def test_legacy_or_agent_envs_still_reach_the_workspace_layer(tmp_path, env_text):

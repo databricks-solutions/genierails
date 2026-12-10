@@ -20,6 +20,11 @@ import pytest
 
 from tests.terraform_helpers import tf, tf_env, tf_init
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = Path(__file__).parents[2]
 SHARED = ROOT / "shared"
 DOC = SHARED / "docs/scheduled-governance.md"
@@ -68,7 +73,7 @@ def _cloud(tmp_path, keyed_env, legacy=()):
         (cloud_root / "envs" / env).mkdir(parents=True)
         mode = 'governance_mode = "legacy"\n' if env in legacy else DETERMINISTIC
         text = mode + (ENABLED if env == keyed_env else "")
-        (cloud_root / "envs" / env / "env.auto.tfvars").write_text(text)
+        (cloud_root / "envs" / env / "env.auto.tfvars").write_text(_legacy(text))
     return cloud_root
 
 
@@ -156,7 +161,7 @@ def test_validate_env_config_refuses_it_directly(tmp_path):
     ({"governance_mode": "deterministic", "enable_scheduled_governance": False}, False),
     ({"governance_mode": "deterministic", "scheduled_governance_env": "prod"}, False),
     ({"governance_mode": "legacy", "enable_scheduled_governance": True}, False),
-    ({"enable_scheduled_governance": True}, False),
+    ({"enable_scheduled_governance": True}, True),  # no governance_mode: deterministic (the default)
 ])
 def test_only_a_deterministic_env_that_enables_the_job_is_refused(cfg, refused):
     from scripts.scheduled_governance_scope import error

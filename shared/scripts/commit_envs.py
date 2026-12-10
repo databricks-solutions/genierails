@@ -162,7 +162,7 @@ def interactive() -> bool:
 def _deterministic(env_dir: Path) -> bool:
     try:
         import hcl2
-        return hcl2.loads((env_dir / "env.auto.tfvars").read_text()).get("governance_mode") == "deterministic"
+        return hcl2.loads((env_dir / "env.auto.tfvars").read_text()).get("governance_mode", "deterministic") == "deterministic"
     except Exception:
         return False
 

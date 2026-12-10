@@ -11,6 +11,11 @@ from pathlib import Path
 
 import pytest
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = Path(__file__).resolve().parents[2]
 
 ENV = 'genie_spaces = [\n  { genie_space_id = "s1", uc_tables = ["paycat.s.t"] },\n]\n'
@@ -48,7 +53,7 @@ def cloud(tmp_path):
     (dev / "generated").mkdir(parents=True)
     shutil.copy2(ROOT / "aws" / "Makefile", cloud / "Makefile")
     (tmp_path / "shared").symlink_to(ROOT / "shared")
-    (dev / "env.auto.tfvars").write_text(ENV)
+    (dev / "env.auto.tfvars").write_text(_legacy(ENV))
     (dev / "generated" / "abac.auto.tfvars").write_text(GENERATED)
     (dev / "generated" / "masking_functions.sql").write_text(SQL)
     result = _make(cloud, "promote")

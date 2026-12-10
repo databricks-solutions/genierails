@@ -24,6 +24,11 @@ sys.path.insert(0, str(SHARED / "scripts"))
 
 import release_helpers as rh  # noqa: E402
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 MASK_POLICY = '''fgac_policies = [
   {
     name = "gr_mask_redact"
@@ -51,7 +56,7 @@ def _env(tmp_path, policies=MASK_POLICY, layer="data_access", key=""):
     env = tmp_path / "prod"
     (env / layer).mkdir(parents=True)
     (env / layer / "abac.auto.tfvars").write_text(policies)
-    (env / "env.auto.tfvars").write_text(f'verify_key_column = "{key}"\n')
+    (env / "env.auto.tfvars").write_text(_legacy(f'verify_key_column = "{key}"\n'))
     return env
 
 
@@ -83,7 +88,7 @@ def test_masks_without_a_key_proceed_to_the_key_check(tmp_path, layer, policies)
 
 def test_a_saved_per_table_key_that_is_tagged_sensitive_refuses(tmp_path, capsys):
     env = _env(tmp_path, policies=TAGGED)
-    (env / "env.auto.tfvars").write_text('verify_key_columns = { "cat.sch.customers" = "ssn" }\n')
+    (env / "env.auto.tfvars").write_text(_legacy('verify_key_columns = { "cat.sch.customers" = "ssn" }\n'))
     assert rh.require_mask_proof(env, "prod", "", "") == 1
     assert "row-pairing key ssn may be masked for" in capsys.readouterr().err
 
@@ -168,7 +173,7 @@ def test_a_spec_verify_access_would_refuse_refuses_before_apply(tmp_path, capsys
 
 def test_a_spec_keyed_by_the_masked_column_through_the_env_key_map_refuses(tmp_path, capsys):
     env = _env(tmp_path, policies=TAGGED)
-    (env / "env.auto.tfvars").write_text('verify_key_columns = { "cat.sch.notes" = "free_text" }\n')
+    (env / "env.auto.tfvars").write_text(_legacy('verify_key_columns = { "cat.sch.notes" = "free_text" }\n'))
     keyless = {"column_masks": [_mask("cat.sch.customers", "ssn"), _mask("cat.sch.notes", "free_text", key="")]}
     assert rh.require_mask_proof(env, "prod", "", _spec(tmp_path, keyless)) == 1
     assert "nothing was applied" in capsys.readouterr().err

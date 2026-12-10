@@ -34,6 +34,11 @@ from scripts import derive_assignments as derive_script
 from scripts import remap_env_config
 from tests.test_check_target import FAKE_TERRAFORM, GITIGNORE, _env, _git, _snapshot
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / "shared"
 
@@ -133,7 +138,7 @@ def repo(tmp_path):
     (_envs(repo) / "account").mkdir()
     shutil.copy2(ROOT / "aws" / "Makefile", repo / "aws" / "Makefile")
     (repo / "shared").symlink_to(SHARED)
-    (dev / "env.auto.tfvars").write_text(DEV_ENV)
+    (dev / "env.auto.tfvars").write_text(_legacy(DEV_ENV))
     (dev / "auth.auto.tfvars").write_text(_auth(DEPLOYER))
     (_envs(repo) / "account" / "abac.auto.tfvars").write_text(LEGACY_ACCOUNT)
     model = _write_generated(dev)
@@ -156,7 +161,7 @@ def repo(tmp_path):
 def _promote_to_prod(repo, tmp_path, env_text=None, deployer=DEPLOYER):
     prod = _envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(env_text if env_text is not None else _prod_env(deployer))
+    (prod / "env.auto.tfvars").write_text(_legacy(env_text if env_text is not None else _prod_env(deployer)))
     # No host: check's plan step (6) reads prod's classification config live
     # (promote-to turns classification on), which fails fast without one.
     (prod / "auth.auto.tfvars").write_text(_auth(deployer, host=""))
@@ -268,7 +273,7 @@ def test_promote_refuses_column_override_with_unmappable_catalog(repo, tmp_path)
     _commit(repo, "unmappable override")
     prod = _envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(PROD_ENV)
+    (prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV))
     before = (prod / "env.auto.tfvars").read_bytes()
 
     result = _make(repo, tmp_path, "promote-to", "ENV=prod")
@@ -286,7 +291,7 @@ def test_promote_refuses_override_absent_from_generated_classification(repo, tmp
     _commit(repo, "stale override")
     prod = _envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(PROD_ENV)
+    (prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV))
     before = (prod / "env.auto.tfvars").read_bytes()
 
     result = _make(repo, tmp_path, "promote-to", "ENV=prod")
@@ -299,7 +304,7 @@ def test_promote_refuses_override_absent_from_generated_classification(repo, tmp
 def _write_prod(repo, text):
     prod = _envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(text)
+    (prod / "env.auto.tfvars").write_text(_legacy(text))
     return prod
 
 
@@ -368,7 +373,7 @@ def test_direct_promote_fails_closed_when_destination_mode_is_not_readable(repo,
     prod = _envs(repo) / "prod"
     prod.mkdir()
     if contents is not None:
-        (prod / "env.auto.tfvars").write_text(contents)
+        (prod / "env.auto.tfvars").write_text(_legacy(contents))
     before = _state(repo)
 
     result = _make(repo, tmp_path, *_direct_promote_args())
@@ -401,11 +406,11 @@ def test_direct_promote_refusal_never_names_a_command_refused_for_the_same_env(r
     prod = _envs(repo) / "prod"
     prod.mkdir()
     if mode == "legacy":
-        (prod / "env.auto.tfvars").write_text(PROD_ENV.replace('"deterministic"', '"legacy"'))
+        (prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV.replace('"deterministic"', '"legacy"')))
     elif mode == "deterministic":
-        (prod / "env.auto.tfvars").write_text(PROD_ENV)
+        (prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV))
     elif UNREADABLE_MODES[mode] is not None:
-        (prod / "env.auto.tfvars").write_text(UNREADABLE_MODES[mode])
+        (prod / "env.auto.tfvars").write_text(_legacy(UNREADABLE_MODES[mode]))
     (prod / "auth.auto.tfvars").write_text(_auth(DEPLOYER, host=""))
 
     result = _make(repo, tmp_path, *_direct_promote_args())
@@ -459,7 +464,7 @@ def _path_without_ps(tmp_path):
 def test_promote_to_works_end_to_end_without_ps_on_path(repo, tmp_path):
     prod = _envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(PROD_ENV)
+    (prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV))
     (prod / "auth.auto.tfvars").write_text(_auth(DEPLOYER, host=""))
 
     environ = _env(tmp_path)
@@ -825,7 +830,7 @@ def test_every_promote_refusal_changes_nothing(repo, tmp_path, case):
     env_kwargs, setup, message = REFUSALS[case]
     prod = _envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(_prod_env(**env_kwargs))
+    (prod / "env.auto.tfvars").write_text(_legacy(_prod_env(**env_kwargs)))
     (prod / "auth.auto.tfvars").write_text(_auth(PROD_DEPLOYER, host=""))
     if setup:
         setup(repo)
@@ -848,20 +853,20 @@ def test_promotion_restore_puts_back_bytes_links_and_removes_additions(tmp_path)
     env = tmp_path / "envs" / "prod"
     (env / "data_access" / ".terraform").mkdir(parents=True)
     (env / "data_access" / ".terraform" / "provider").write_text("big")
-    (env / "env.auto.tfvars").write_text("a = 1\n")
+    (env / "env.auto.tfvars").write_text(_legacy("a = 1\n"))
     (env / "data_access" / "auth.auto.tfvars").symlink_to("../auth.auto.tfvars")
     missing = tmp_path / "envs" / "new"
     snapshot([env, missing], tmp_path / "txn")
     before = _snapshot(tmp_path / "envs")
 
-    (env / "env.auto.tfvars").write_text("a = 2\n")
+    (env / "env.auto.tfvars").write_text(_legacy("a = 2\n"))
     (env / "data_access" / "auth.auto.tfvars").unlink()
     (env / "data_access" / "auth.auto.tfvars").write_text("not a link")
     (env / "generated").mkdir()
     (env / "generated" / "abac.auto.tfvars").write_text("x")
     (env / "data_access" / ".terraform" / "provider").write_text("big")
     missing.mkdir()
-    (missing / "env.auto.tfvars").write_text("y")
+    (missing / "env.auto.tfvars").write_text(_legacy("y"))
     restore(tmp_path / "txn")
 
     assert _snapshot(tmp_path / "envs") == before
@@ -1195,7 +1200,7 @@ def test_apply_check_passes_when_auth_matches_and_ignores_legacy(tmp_path):
 
     env = tmp_path / "prod"
     env.mkdir()
-    (env / "env.auto.tfvars").write_text(_prod_env(PROD_DEPLOYER))
+    (env / "env.auto.tfvars").write_text(_legacy(_prod_env(PROD_DEPLOYER)))
     (env / "auth.auto.tfvars").write_text(_auth(PROD_DEPLOYER.upper()))
     assert apply_problems(env) == []
     (env / "auth.auto.tfvars").unlink()
@@ -1293,7 +1298,7 @@ def test_promote_to_refuses_prods_own_tiers_without_group_map_and_restores_prod(
     prod = _envs(repo) / "prod"
     prod.mkdir()
     text = _prod_env(extra=f"access_tier_groups = {json.dumps(PROD_GROUPS)}\n")
-    (prod / "env.auto.tfvars").write_text(text)
+    (prod / "env.auto.tfvars").write_text(_legacy(text))
     (prod / "auth.auto.tfvars").write_text(_auth(DEPLOYER, host=""))
     before = _snapshot(_envs(repo))
 
@@ -1365,7 +1370,7 @@ def test_promote_to_under_a_held_account_lock_refuses_and_writes_nothing(repo, t
     (account / "abac.auto.tfvars").write_text(LEGACY_ACCOUNT)  # dev's part not merged in yet
     prod = _envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(PROD_ENV)
+    (prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV))
     (prod / "auth.auto.tfvars").write_text(_auth(DEPLOYER, host=""))
     holder = subprocess.Popen(["sleep", "300"])
     try:
