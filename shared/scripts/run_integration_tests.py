@@ -124,10 +124,10 @@ from pathlib import Path
 from typing import Callable
 
 try:
-    from .auth_tfvars import write_auth_tfvars
+    from .auth_tfvars import copy_auth_tfvars, write_auth_tfvars
     from .cloud_providers._ansi import _warn
 except ImportError:  # run directly as scripts/run_integration_tests.py
-    from auth_tfvars import write_auth_tfvars
+    from auth_tfvars import copy_auth_tfvars, write_auth_tfvars
     from cloud_providers._ansi import _warn
 from warehouse_utils import select_warehouse
 
@@ -948,7 +948,7 @@ def _copy_auth(src_env: str, dest_env: str) -> None:
     """Copy auth.auto.tfvars from src_env to dest_env."""
     src  = ENVS_DIR / src_env / "auth.auto.tfvars"
     dest = ENVS_DIR / dest_env / "auth.auto.tfvars"
-    write_auth_tfvars(dest, content=src.read_text(), force=True)
+    copy_auth_tfvars(src, dest)
 
 
 # ---------------------------------------------------------------------------

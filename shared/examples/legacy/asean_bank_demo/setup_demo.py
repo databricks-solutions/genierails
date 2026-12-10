@@ -47,7 +47,7 @@ SCRIPTS_DIR = SHARED_DIR / "scripts"
 CLOUD_ROOT = Path(os.environ.get("CLOUD_ROOT", SHARED_DIR.parent / "aws"))
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from auth_tfvars import write_auth_tfvars  # noqa: E402
+from auth_tfvars import copy_auth_tfvars, write_auth_tfvars  # noqa: E402
 
 _default_cloud = os.environ.get("CLOUD_PROVIDER", "aws").lower()
 STATE_FILE = SCRIPT_DIR / f".demo_state.{_default_cloud}.json"
@@ -369,7 +369,7 @@ def cmd_provision(env_file: Path) -> None:
     ]:
         if src.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
-            write_auth_tfvars(dst, content=src.read_text(), force=True)
+            copy_auth_tfvars(src, dst)
 
     # Create prod auth with prod workspace host
     # (same SP credentials, different workspace)
