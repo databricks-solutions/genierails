@@ -45,6 +45,9 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SHARED_DIR = SCRIPT_DIR.parent.parent.parent  # shared/
 SCRIPTS_DIR = SHARED_DIR / "scripts"
 CLOUD_ROOT = Path(os.environ.get("CLOUD_ROOT", SHARED_DIR.parent / "aws"))
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+from auth_tfvars import write_auth_tfvars  # noqa: E402
 
 _default_cloud = os.environ.get("CLOUD_PROVIDER", "aws").lower()
 STATE_FILE = SCRIPT_DIR / f".demo_state.{_default_cloud}.json"
@@ -376,7 +379,7 @@ def cmd_provision(env_file: Path) -> None:
             f'databricks_workspace_id = "{prod_ws_id}"',
             auth_text,
         )
-        prod_auth.write_text(auth_text)
+        write_auth_tfvars(prod_auth, content=auth_text, force=True)
 
     # Write env.auto.tfvars with just genie_space_id.
     # Tables are auto-discovered from the Genie Space API
