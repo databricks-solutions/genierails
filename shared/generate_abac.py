@@ -105,7 +105,7 @@ from hcl_text import (
 )
 
 PRODUCT_NAME = "genierails"
-PRODUCT_VERSION = "0.1.0"
+PRODUCT_VERSION = _v.read_text().strip() if (_v := Path(__file__).resolve().parent / "VERSION").is_file() else "unknown"
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 WORK_DIR = Path.cwd()

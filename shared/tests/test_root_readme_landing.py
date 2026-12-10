@@ -14,8 +14,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 README = ROOT / "README.md"
 
-SECTIONS = ["## Why use it", "## How it works", "## Get started", "## Other ways to use it", "## Docs"]
-MAX_WORDS = 450
+SECTIONS = ["## Why use it", "## How it works", "## Get started", "## Other ways to use it", "## Docs", "## License"]
+# 450 for the landing page itself, plus room for the quick-start line and the license note.
+MAX_WORDS = 490
 # Internal terms a first-time reader shouldn't meet on the landing page.
 JARGON = [r"provenance", r"manifest", r"CAN_RUN", r"option-A", r"coverage[ -]gate", r"coverage check",
           r"\bSP\b", r"origin/main", r"bootstrap", r"release-plan", r"receipt", r"tfvars", r"\bABAC\b",
@@ -59,7 +60,7 @@ def test_readme_keeps_the_logo_and_title_then_says_what_it_is():
     assert "You don't write any Terraform." in intro
 
 
-def test_readme_sections_are_what_why_how_start_other_docs_in_order():
+def test_readme_sections_are_what_why_how_start_other_docs_license_in_order():
     text = _text()
     headings = re.findall(r"^## .+$", text, re.M)
     assert headings == SECTIONS, headings
@@ -174,3 +175,12 @@ def test_internal_details_left_the_landing_page_for_their_docs():
     index = (ROOT / "shared/docs/README.md").read_text()
     assert "](../../README.md#get-started)" in index
     assert "](deployment-machine.md)" in index and "](architecture.md)" in index
+
+
+def test_get_started_has_a_quick_start_path_and_the_license_section_points_to_license_md():
+    start = _section(_text(), "## Get started")
+    quick = start[start.index("**Quick start:**"):start.index("**[Dev-to-Prod walkthrough]")]
+    for link in ("shared/docs/prerequisites.md", "aws/README.md", "azure/README.md"):
+        assert f"]({link})" in quick, link
+    license_ = _section(_text(), "## License")
+    assert "](LICENSE.md)" in license_ and "not an OSI-approved open-source license" in license_
