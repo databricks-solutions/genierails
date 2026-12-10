@@ -25,6 +25,21 @@ Pass the group→tier mapping through Make:
 make generate GENERATE_ARGS='--groups "Finance_Analyst,Clinical_Staff"'
 ```
 
+### Model selection
+
+Generation uses a provider-specific model default. Override it for one run with
+`--model`, or set the existing `MODEL_ENDPOINT` variable; the CLI flag takes precedence over the
+environment variable:
+
+```bash
+make generate GENERATE_ARGS='--model <model-or-endpoint-name>'
+MODEL_ENDPOINT=<model-or-endpoint-name> make generate
+python ../../generate_abac.py --provider anthropic --model <anthropic-model-name>
+```
+
+For the default `databricks` provider, use a Databricks Foundation Model API
+endpoint name available in your workspace.
+
 ## IdP-Synced Groups (default)
 
 **GenieRails consumes IdP-owned groups by default; it never mints them in the normal path.** Ownership is split cleanly:

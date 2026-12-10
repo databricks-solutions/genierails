@@ -1274,6 +1274,15 @@ class TestDatabricksModelCompatibility:
             generate_abac.call_databricks("prompt", "databricks-claude-sonnet-5")
 
 
+def test_model_override_precedence(monkeypatch):
+    monkeypatch.delenv(generate_abac.MODEL_ENV_VAR, raising=False)
+    assert generate_abac.resolve_model("databricks") == generate_abac.DEFAULT_MODELS["databricks"]
+
+    monkeypatch.setenv(generate_abac.MODEL_ENV_VAR, "env-model")
+    assert generate_abac.resolve_model("databricks") == "env-model"
+    assert generate_abac.resolve_model("databricks", "cli-model") == "cli-model"
+
+
 class TestExtractCodeBlocks:
 
     def test_extracts_hcl_from_nonstandard_label(self):
