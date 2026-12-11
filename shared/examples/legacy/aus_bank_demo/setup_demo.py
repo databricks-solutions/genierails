@@ -925,7 +925,7 @@ def _create_genie_space(dev_state: dict) -> str:
                 },
             )
             try:
-                with urllib.request.urlopen(patch_req, context=ctx) as patch_resp:
+                with urllib.request.urlopen(patch_req, context=ctx):
                     print(f"  {_green('✓')} Genie Space configured (tables, instructions, benchmarks, SQL config)")
             except Exception as pe:
                 print(f"  {_yellow('WARN')} PATCH config: {pe}")
