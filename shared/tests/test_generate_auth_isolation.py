@@ -123,7 +123,7 @@ def test_workspace_config_uses_env_auth_and_ignores_ambient(monkeypatch):
         "client_secret": "selected-secret",
         "auth_type": "oauth-m2m",
         "product": "genierails",
-        "product_version": "0.1.0",
+        "product_version": (SHARED / "VERSION").read_text().strip(),
     }
     assert set(captured["client"]) == {"config"}
 

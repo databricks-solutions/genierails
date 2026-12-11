@@ -22,7 +22,7 @@ New here? Start in the [project overview](../../README.md#get-started): **govern
 
 ### Customize
 - **[Advanced Usage](advanced.md)** — IdP-synced groups, independent environments, masking-UDF reuse.
-- **[Mask library reference](../REFERENCE.md)** — every treatment and `tag_treatments`.
+- **[Mask library reference](../../REFERENCE.md#mask-library)** — every treatment and `tag_treatments`.
 
 ### Verify & troubleshoot
 - **[Effective-Access Verification](effective-access-verification.md)** — prove masking/row filters take effect by querying as per-tier principals.

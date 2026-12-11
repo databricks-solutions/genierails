@@ -207,6 +207,8 @@ def test_every_setting_row_is_a_root_variable_or_read_by_make():
     sources = "\n".join(path.read_text() for path in SHARED.rglob("*.py") if "tests" not in path.parts)
     text = REFERENCE.read_text()
     settings = text[text.index("\n## Settings"):]
+    if "\n## " in settings[1:]:  # stop at the next section (the mask library's treatment table)
+        settings = settings[:settings.index("\n## ", 1)]
     for line in settings.splitlines():
         if not line.startswith("| `"):
             continue

@@ -25,6 +25,8 @@ Databricks [Data Classification](https://docs.databricks.com/aws/en/data-governa
 
 ## Get started
 
+**Quick start:** check the [prerequisites](shared/docs/prerequisites.md), set up credentials for [AWS](aws/README.md) or [Azure](azure/README.md), then follow the walkthrough. Already have a Genie agent? [Import it](shared/docs/import-genie-agent-from-ui.md) first.
+
 Start with the **[Dev-to-Prod walkthrough](shared/examples/dev_to_prod/)**. It takes about 30 minutes and ships one Genie agent from dev to prod. The main commands, run from `aws/` or `azure/`:
 
 ```bash
@@ -48,3 +50,7 @@ Stuck? Run `make next ENV=<env>`. It prints the next command to run.
 
 - **[All docs](shared/docs/)**: the walkthrough, playbooks, architecture and troubleshooting.
 - **[Command and settings reference](REFERENCE.md)**: every `make` command and setting.
+
+## License
+
+See [LICENSE.md](LICENSE.md). It is the Databricks License, not an OSI-approved open-source license.

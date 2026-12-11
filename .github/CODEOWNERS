@@ -1,0 +1,11 @@
+# Code owners for GenieRails. GitHub requests a review from these owners on
+# every pull request (the last matching rule wins).
+#
+# Derived from `git log`: the active maintainer(s) at the time this file was
+# added. Maintainers: please confirm this list, and add co-maintainers or
+# per-path owners as the team grows.
+#
+# This file is for the GenieRails repository itself. For a customer repo's
+# CODEOWNERS, start from shared/examples/CODEOWNERS.example instead.
+
+* @louiscsq

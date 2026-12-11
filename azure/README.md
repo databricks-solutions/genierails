@@ -9,6 +9,21 @@
 - A Databricks service principal with the roles below
 - For Azure-specific resource setup (Azure AD App Registration, RBAC roles, storage accounts), see [Azure Prerequisites](docs/azure-prerequisites.md)
 
+### Local tools
+
+Install these on the machine you run `make` from (full table, macOS notes and
+what's auto-installed: [Prerequisites, Check 2](../shared/docs/prerequisites.md#software)):
+
+| Tool | Version |
+| ---- | ------- |
+| GNU Make | any |
+| Python | 3.10+ (CI uses 3.11) |
+| Terraform | >= 1.7 (CI uses 1.11) |
+| Git | any |
+| Databricks CLI | only for `make bootstrap-sp` / `make bootstrap-pipelines` ([install](https://docs.databricks.com/azure/en/dev-tools/cli/install)) |
+
+The `az` commands in [Azure Prerequisites](docs/azure-prerequisites.md) need the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli).
+
 ### Which service principal roles do I need?
 
 | Mode | Role | Why it's needed |
