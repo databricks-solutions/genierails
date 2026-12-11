@@ -48,6 +48,7 @@ if str(SHARED_ROOT) not in sys.path:
 from scripts.sticky_governance import GovernedTablesError, _load_hcl, deterministic  # noqa: E402
 from scripts.release_gate import PROMOTED, env_role  # noqa: E402
 from scripts.databricks_compute import MARKERS as DATABRICKS_COMPUTE_MARKERS, marker  # noqa: E402
+from scripts.auth_tfvars import write_auth_tfvars  # noqa: E402
 
 RESERVED_ENVS = ("account", "data_access")
 # Runtime files never enter the scratch copy: credentials, state, Terraform
@@ -359,8 +360,7 @@ class Scratch:
                 dest.unlink()
             # A real file in the copy (contents read through any link), so
             # nothing the plan step touches points outside it.
-            shutil.copyfile(source, dest)
-            os.chmod(dest, 0o600)
+            write_auth_tfvars(dest, content=source.read_text(), force=True)
 
 
 def _display(rel: str) -> str:

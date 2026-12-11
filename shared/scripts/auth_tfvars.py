@@ -169,6 +169,13 @@ def write_auth_tfvars(
         raise
 
 
+def copy_auth_tfvars(source: Path, destination: Path) -> None:
+    """Copy auth contents to a private regular file, replacing a destination link itself."""
+    if destination.is_symlink():
+        destination.unlink()
+    write_auth_tfvars(destination, content=source.read_text(), force=True)
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
