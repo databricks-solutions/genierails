@@ -32,7 +32,7 @@ Usage:
   python generate_abac.py --tables prod.sales.customers prod.sales.orders
 
   # Use a specific provider / model
-  python generate_abac.py --provider anthropic --model claude-sonnet-4-20250514
+  python generate_abac.py --provider anthropic --model <anthropic-model-name>
 
   # Fall back to local DDL files (legacy — requires --catalog / --schema)
   cp my_tables.sql ddl/
@@ -49,8 +49,10 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
+from model_defaults import DEFAULT_MODELS, MODEL_ENV_VARS
 from tag_vocabulary import REGISTRY
 from access_tier_groups import (
     SETTING as ACCESS_TIER_GROUPS_SETTING,
@@ -1674,17 +1676,40 @@ def call_databricks(prompt: str, model: str) -> str:
 PROVIDERS = {
     "databricks": {
         "call": call_databricks,
-        "default_model": "databricks-claude-sonnet-4-6",
     },
     "anthropic": {
         "call": call_anthropic,
-        "default_model": "claude-sonnet-4-20250514",
     },
     "openai": {
         "call": call_openai,
-        "default_model": "gpt-4o",
     },
 }
+
+
+def resolve_model(
+    provider: str,
+    cli_model: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve CLI, provider-specific environment, then default precedence."""
+    env = os.environ if environ is None else environ
+    cli_value = (cli_model or "").strip()
+    env_value = env.get(MODEL_ENV_VARS[provider], "").strip()
+    return cli_value or env_value or DEFAULT_MODELS[provider]
+
+
+def add_model_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the provider and model arguments consumed by main()."""
+    parser.add_argument(
+        "--provider",
+        choices=list(PROVIDERS.keys()),
+        default="databricks",
+        help="LLM provider (default: databricks)",
+    )
+    parser.add_argument(
+        "--model",
+        help="Model name (overrides the selected provider's environment variable)",
+    )
 
 
 class Spinner:
@@ -6769,7 +6794,7 @@ def _run_delta_mode(auth_file: Path) -> None:
 
     provider_cfg = PROVIDERS["databricks"]
     call_fn = provider_cfg["call"]
-    model = provider_cfg["default_model"]
+    model = resolve_model("databricks")
     response_text = call_with_retries(call_fn, prompt, model, 3)
 
     # ── Parse LLM response into tag_assignments ─────────────────────────
@@ -7120,13 +7145,7 @@ def main():
         default=str(DEFAULT_AUTH_FILE),
         help="Path to auth tfvars file (default: auth.auto.tfvars)",
     )
-    parser.add_argument(
-        "--provider",
-        choices=list(PROVIDERS.keys()),
-        default="databricks",
-        help="LLM provider (default: databricks)",
-    )
-    parser.add_argument("--model", help="Model name (defaults depend on provider)")
+    add_model_arguments(parser)
     parser.add_argument(
         "--ddl-dir",
         default="ddl",
@@ -8077,7 +8096,7 @@ def main():
             configure_databricks_env(auth_cfg)
 
         provider_cfg = PROVIDERS[args.provider]
-        model = args.model or provider_cfg["default_model"]
+        model = resolve_model(args.provider, args.model)
         call_fn = provider_cfg["call"]
 
         _semantic_retry_count = 0

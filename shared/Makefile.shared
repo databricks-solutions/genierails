@@ -2677,6 +2677,7 @@ override _PROVISION       := python3 "$(SHARED_ROOT)/scripts/provision_test_env.
 # Required: ACCOUNT_ID, WORKSPACE_ID. Optional: ACCOUNT_PROFILE, WORKSPACE_PROFILE, SP_NAME, MODEL_ENDPOINT, TARGET_CATALOG, PLAN=1, YES=1, ROTATE_SECRET=1, BOOTSTRAP_AUTH_ENV, BOOTSTRAP_AUTH_OVERWRITE=1.
 ACCOUNT_PROFILE ?= DEFAULT
 SP_NAME ?= genierails-deployer
+# Keep synchronized with model_defaults.DEFAULT_MODELS["databricks"] (unit-tested).
 MODEL_ENDPOINT ?= databricks-claude-sonnet-4-6
 BOOTSTRAP_AUTH_ENV ?=
 $(if $(BOOTSTRAP_AUTH_ENV),$(call _check_env_name,BOOTSTRAP_AUTH_ENV))

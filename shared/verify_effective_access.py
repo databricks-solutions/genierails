@@ -1656,17 +1656,16 @@ def unsafe_key_columns(checks: Sequence[ColumnMaskCheck],
 
     The checked columns, plus every column the config's masks match
     (required_mask_columns, the coverage check's matcher). An unreadable
-    condition adds nothing here; key_mask_metadata then refuses any tagged key.
+    condition raises its ValueError: treating it as "masks nothing" would let a
+    column that mask covers be picked (and passed) as a row-pairing key before
+    its tags are live, so the caller refuses instead.
     """
     out: dict[str, set[str]] = {}
     for c in checks:
         out.setdefault(c.table.lower(), set()).add(c.column.lower())
     if mask_config is not None:
-        try:
-            masked = required_mask_columns(mask_config.get("fgac_policies") or [],
-                                           mask_config.get("tag_assignments") or [])
-        except ValueError:
-            masked = set()
+        masked = required_mask_columns(mask_config.get("fgac_policies") or [],
+                                       mask_config.get("tag_assignments") or [])
         for table, column in masked:
             if table in out:
                 out[table].add(column)
@@ -2142,8 +2141,8 @@ class EffectiveAccessVerifier:
         try:
             if principal.sp_id:
                 self.account.service_principals.delete(principal.sp_id)
-        except Exception as exc:  # best-effort cleanup
-            print(f"  WARN: could not delete {principal.display_name}: {exc}")
+        except OSError as exc:  # best-effort cleanup (DatabricksError and requests errors are OSError)
+            print(f"  WARNING: could not delete {principal.display_name}: {exc}", file=sys.stderr)
 
     def grant_warehouse_use(self, principal: TestPrincipal) -> None:
         """Grant a temporary test principal CAN_USE on the query warehouse."""
@@ -3858,7 +3857,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             return 2
 
-    unsafe = unsafe_key_columns(spec.column_masks, spec.mask_config)
+    if args.check_keys_only or args.live:
+        try:
+            unsafe = unsafe_key_columns(spec.column_masks, spec.mask_config)
+        except ValueError as exc:
+            print(f"ERROR: cannot tell which columns are unsafe as row-pairing keys: {exc}. "
+                  "Refusing to report success.", file=sys.stderr)
+            return 2
     if args.check_keys_only:
         return _check_keys_only(args, spec, unsafe)
 
