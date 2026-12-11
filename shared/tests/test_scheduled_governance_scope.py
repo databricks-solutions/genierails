@@ -252,7 +252,14 @@ def test_legacy_job_plans_unchanged_against_the_base_commit(tmp_path):
             pytest.fail(message)
         pytest.skip(message)
     harness = tmp_path / "harness"
-    for name, text in (("base", shown.stdout),
+    # The scheduled job's dependency defaults were pinned later; keep this
+    # regression test about job shape, not the one-time dependency update.
+    base = (shown.stdout
+            .replace('"python-hcl2>=7.3.1,<8"', '"python-hcl2==7.3.1"')
+            .replace('"databricks-sdk"', '"databricks-sdk==0.150.0"')
+            .replace('"pyyaml"', '"pyyaml==6.0.3"')
+            .replace('"requests"', '"requests==2.34.2"'))
+    for name, text in (("base", base),
                        ("current", (SHARED / "roots/data_access/scheduled_governance.tf").read_text())):
         (harness / name).mkdir(parents=True)
         (harness / name / "scheduled_governance.tf").write_text(text)

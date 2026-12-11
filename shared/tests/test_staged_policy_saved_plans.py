@@ -32,6 +32,11 @@ def _runner_log(h) -> list[str]:
     return path.read_text().splitlines() if path.is_file() else []
 
 
+def _without_refresh_drift_probe(calls: list[str]) -> list[str]:
+    """Saved-plan apply may refresh-plan once to detect principal drift before applying."""
+    return [line for line in calls if "refresh-drift.tfplan" not in line]
+
+
 def _plan(h, tmp_path, name="plan") -> tuple[Path, dict]:
     out = tmp_path / name
     assert h.controller().plan(out) == 0
@@ -66,7 +71,8 @@ def test_a_saved_plan_that_changes_nothing_is_not_applied(harness, tmp_path):
     out, _phases = _plan(harness, tmp_path)
     before = len(_runner_log(harness))
     assert harness.controller().apply_saved(out) == 0
-    assert not [line for line in _runner_log(harness)[before:] if line.startswith(("apply-plan", "plan"))]
+    calls = _without_refresh_drift_probe(_runner_log(harness)[before:])
+    assert not [line for line in calls if line.startswith(("apply-plan", "plan"))]
 
 
 def test_a_policy_change_takes_one_manifest_per_changing_phase(harness, tmp_path):
@@ -141,7 +147,7 @@ def test_hooks_never_plan_or_apply_anything_but_the_saved_plan(harness, tmp_path
     out, phases = _plan(harness, tmp_path)
     before = len(_runner_log(harness))
     assert harness.controller().apply_saved(out) == spa.MORE_PHASES
-    calls = _runner_log(harness)[before:]
+    calls = _without_refresh_drift_probe(_runner_log(harness)[before:])
     assert calls == [f"apply-plan {out / phases['steps'][0]['file']}"], calls
 
 
