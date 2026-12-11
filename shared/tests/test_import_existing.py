@@ -216,12 +216,23 @@ def test_a_stale_layer_local_env_file_does_not_hide_a_deterministic_env(tmp_path
     assert imports and not [argv for argv in imports if "gr_treatment" in argv[-2]]
 
 
-def test_a_missing_governance_mode_is_deterministic_as_everywhere_else(tmp_path):
+def test_an_explicit_legacy_env_clears_a_stale_gr_treatment_tag(tmp_path):
     data_access = _layer(tmp_path, 'sql_warehouse_id = "wh"\n')
     fake = fake_uc.install(tmp_path, LIVE)
     result = _run(data_access, fake)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ALTER TABLE cat.sch.tbl ALTER COLUMN ssn UNSET TAGS ('gr_treatment')" in fake_uc.sql_writes(fake)
+
+
+def test_a_missing_governance_mode_defaults_to_deterministic(tmp_path):
+    data_access = _layer(tmp_path)
+    (tmp_path / "env" / "env.auto.tfvars").write_text('sql_warehouse_id = "wh"\n')
+    fake = fake_uc.install(tmp_path, LIVE)
+    result = _run(data_access, fake)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert fake_uc.sql_writes(fake) == ["ALTER TABLE cat.sch.tbl UNSET TAGS ('sensitivity')"]
+    imports = fake_uc.runner_imports(fake)
+    assert imports and not [argv for argv in imports if "gr_treatment" in argv[-2]]
 
 
 @pytest.mark.parametrize("ci", [False, True])
