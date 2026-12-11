@@ -567,10 +567,21 @@ def _make_cmd(repo, *args):
 
 
 def _fresh_setup_clone(tmp_path):
-    """A fresh /tmp clone with this working tree's setup implementation overlaid."""
+    """A self-contained fixture repo with this working tree's setup implementation overlaid.
+
+    Built from ``git archive HEAD`` into a fresh ``git init`` (one root commit), not a clone of
+    ROOT: a clone of a shallow checkout inherits its shallow boundary, and the overlay commit then
+    fails to push to an empty origin with "shallow update not allowed". Only committed content is
+    copied, as a clone would; the overlay below supplies the working-tree implementation.
+    """
     checkout = tmp_path / "setup-clone"
-    subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(ROOT), str(checkout)], check=True, env=_environ())
-    _git(checkout, "remote", "remove", "origin")
+    checkout.mkdir(parents=True)
+    archive = subprocess.run(["git", "-C", str(ROOT), "archive", "HEAD"], check=True, capture_output=True,
+                             env=_environ()).stdout
+    subprocess.run(["tar", "-x", "-C", str(checkout)], input=archive, check=True)
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "add", "-A")
+    _git(checkout, "commit", "-q", "-m", "upstream")
     overlay = ("shared/Makefile.shared", "shared/scripts/commit_envs.py",
                "shared/examples/dev_to_prod/env.auto.tfvars.example",
                "shared/examples/dev_to_prod/agent.auto.tfvars.example")
