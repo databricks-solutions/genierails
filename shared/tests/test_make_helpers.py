@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,9 @@ from scripts import make_helpers
 
 
 SCRIPT = Path(make_helpers.__file__)
+ROOT = SCRIPT.parents[2]
+BASE_REVISION = "2804b3c"
+INLINE_EXCEPTION_MARKER = "The four fixed-regex filters below are intentionally left inline"
 
 
 def run_helper(*args, input_text=None):
@@ -90,9 +94,146 @@ def test_append_import_record_and_catalog_map_flags(tmp_path):
     assert run_helper("catalog-map-flags", "a=b, ignored, c=d").stdout == "--map a=b --map c=d\n"
 
 
-def test_makefile_has_no_inline_python_and_one_phony_declaration():
+def test_non_hcl_helpers_work_when_hcl2_cannot_be_imported(tmp_path):
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "sitecustomize.py").write_text(
+        "import builtins\n"
+        "original_import = builtins.__import__\n"
+        "def blocked(name, *args, **kwargs):\n"
+        "    if name == 'hcl2': raise ImportError('hcl2 deliberately blocked')\n"
+        "    return original_import(name, *args, **kwargs)\n"
+        "builtins.__import__ = blocked\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(shim)}
+
+    def blocked_helper(*args, input_text=None):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *map(str, args)],
+            input=input_text,
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+
+    tfvars = tmp_path / "env.auto.tfvars"
+    tfvars.write_text(
+        "before\n# GENIERAILS_DETERMINISTIC_DEFAULTS_BEGIN\nremove\n"
+        "# GENIERAILS_DETERMINISTIC_DEFAULTS_END\nafter\n"
+    )
+    phases = tmp_path / "phases.json"
+    phases.write_text(json.dumps({"final": True, "steps": [{"phase": "grant", "changes": [1]}]}))
+    imports = tmp_path / "imports.jsonl"
+    walkthrough = tmp_path / "walkthrough.auto.tfvars"
+    walkthrough.write_text("# GenieRails Dev-to-Prod Walkthrough\n")
+
+    results = [
+        blocked_helper("strip-deterministic-defaults", tfvars),
+        blocked_helper("saved-grant-changes", phases),
+        blocked_helper("json-final", phases),
+        blocked_helper("catalog-map-flags", "a=b"),
+        blocked_helper("append-import-record", imports, "address", "id"),
+        blocked_helper("filter-lines", "^keep", input_text="keep\ndrop\n"),
+        blocked_helper("state-key", input_text='x["key"]'),
+        blocked_helper("follows-walkthrough", walkthrough),
+    ]
+    assert [result.returncode for result in results] == [0] * len(results)
+    assert all("hcl2 deliberately blocked" not in result.stderr for result in results)
+
+
+def test_hcl2_guard_preserves_original_error_without_importing_hcl2(tmp_path):
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "sitecustomize.py").write_text(
+        "import builtins\n"
+        "original_import = builtins.__import__\n"
+        "def blocked(name, *args, **kwargs):\n"
+        "    if name == 'hcl2': raise ImportError('hcl2 deliberately blocked')\n"
+        "    return original_import(name, *args, **kwargs)\n"
+        "builtins.__import__ = blocked\n"
+    )
+    dist_info = shim / "python_hcl2-8.0.0.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text("Metadata-Version: 2.1\nName: python-hcl2\nVersion: 8.0.0\n")
+    env = {**os.environ, "PYTHONPATH": str(shim)}
+    original = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                f'import sys; sys.path.insert(0, {str(SCRIPT.parents[1])!r}); '
+                "from scripts.hcl2_guard import assert_supported_hcl2; assert_supported_hcl2()"
+            ),
+        ],
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    extracted = subprocess.run(
+        [sys.executable, str(SCRIPT), "hcl2-guard"],
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    assert (extracted.returncode, extracted.stdout, extracted.stderr) == (
+        original.returncode,
+        original.stdout,
+        original.stderr,
+    )
+    assert extracted.returncode == 1
+    assert "ERROR: installed python-hcl2 8.0.0 is unsupported" in extracted.stderr
+    assert "hcl2 deliberately blocked" not in extracted.stderr
+
+
+def _inline_filter_results(makefile: str, sample: str):
+    needles = (
+        're.match(r"^databricks_group\\\\.groups',
+        're.match(r"^databricks_group_member\\\\.members',
+        're.match(r"^module\\.data_access\\.databricks_tag_policy',
+        'pattern=r"^(databricks_tag_policy',
+    )
+    results = []
+    for needle in needles:
+        line = next(line for line in makefile.splitlines() if needle in line)
+        start = line.index("python3 -c")
+        end = line.index(" | while", start)
+        result = subprocess.run(
+            line[start:end],
+            shell=True,
+            input=sample,
+            text=True,
+            capture_output=True,
+        )
+        results.append((result.returncode, result.stdout, result.stderr))
+    return results
+
+
+def test_documented_inline_migrate_filters_match_main_behavior():
+    current = (SCRIPT.parents[1] / "Makefile.shared").read_text()
+    baseline = subprocess.run(
+        ["git", "show", f"{BASE_REVISION}:shared/Makefile.shared"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout
+    sample = (
+        'databricks_group.groups["a"]\n'
+        'databricks_group_member.members["a"]\n'
+        'module.data_access.databricks_tag_policy.policies["k1"]\n'
+        'module.workspace.databricks_grant.catalog_access["x"]\n'
+    )
+    current_results = _inline_filter_results(current, sample)
+    baseline_results = _inline_filter_results(baseline, sample)
+    assert current_results == baseline_results
+    assert [result[0] for result in current_results] == [1, 1, 1, 0]
+    assert all(result[1] == "" for result in current_results)
+
+
+def test_makefile_has_only_documented_inline_python_and_one_phony_declaration():
     text = (SCRIPT.parents[1] / "Makefile.shared").read_text()
-    assert "python3 -c" not in text
+    assert text.count("python3 -c") == 4
+    assert text.count(INLINE_EXCEPTION_MARKER) == 1
     phony = [line for line in text.splitlines() if line.startswith(".PHONY:")]
     assert len(phony) == 1
     assert "_check-deps" in phony[0].split()

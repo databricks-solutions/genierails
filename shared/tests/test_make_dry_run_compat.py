@@ -12,6 +12,7 @@ import pytest
 ROOT = Path(__file__).parents[2]
 BASE_REVISION = "2804b3c"
 TARGETS = ("setup", "generate", "apply", "release", "promote-to", "destroy")
+MAKE = os.environ.get("GENIERAILS_TEST_MAKE", "make")
 
 
 def _baseline_makefile() -> str:
@@ -42,7 +43,7 @@ def _tree(path: Path, makefile: str) -> Path:
 def _dry_run(cloud: Path, target: str) -> str:
     env = {key: value for key, value in os.environ.items() if key not in {"MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS"}}
     result = subprocess.run(
-        ["make", "-n", "--no-print-directory", target, "ENV=dev", "CONFIRM_DESTROY=dev"],
+        [MAKE, "-n", "--no-print-directory", target, "ENV=dev", "CONFIRM_DESTROY=dev"],
         cwd=cloud,
         text=True,
         capture_output=True,

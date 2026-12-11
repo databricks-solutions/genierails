@@ -4,24 +4,17 @@
 from __future__ import annotations
 
 import argparse
-import glob
 import json
-import os
-import re
 import sys
 from pathlib import Path
-
-import hcl2
-
-# The Makefile invokes this file by path; shared modules live one directory up.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 
 DETERMINISTIC_BEGIN = "# GENIERAILS_DETERMINISTIC_DEFAULTS_BEGIN\n"
 DETERMINISTIC_END = "# GENIERAILS_DETERMINISTIC_DEFAULTS_END\n"
 
 
 def load_hcl(path: str) -> dict:
+    import hcl2
+
     with open(path) as handle:
         return hcl2.load(handle)
 
@@ -58,19 +51,22 @@ def cmd_manage_groups_false(args: argparse.Namespace) -> int:
 
 
 def cmd_hcl2_guard(_args: argparse.Namespace) -> int:
-    from hcl2_guard import assert_supported_hcl2
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.hcl2_guard import assert_supported_hcl2
 
     assert_supported_hcl2()
     return 0
 
 
 def cmd_valid_deployer(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from deployer_identity import validation_errors
 
     return 1 if validation_errors(load_hcl(args.path)) else 0
 
 
 def cmd_follows_walkthrough(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from walkthrough_marker import follows_walkthrough
 
     return 0 if follows_walkthrough(Path(args.path)) else 1
@@ -92,6 +88,9 @@ def cmd_governance_mode(args: argparse.Namespace) -> int:
 
 
 def has_configured_agents(path: str, config: dict) -> bool:
+    import glob
+    import os
+
     return bool(
         config.get("genie_spaces")
         or config.get("genie_space_id")
@@ -102,7 +101,12 @@ def has_configured_agents(path: str, config: dict) -> bool:
 
 def cmd_governance_only(args: argparse.Namespace) -> int:
     config = load_hcl(args.path)
-    print(int(governance_mode(args.path) == "deterministic" and not has_configured_agents(args.path, config)))
+    print(
+        int(
+            config.get("governance_mode", "deterministic") == "deterministic"
+            and not has_configured_agents(args.path, config)
+        )
+    )
     return 0
 
 
@@ -146,6 +150,8 @@ def cmd_append_import_record(args: argparse.Namespace) -> int:
 
 
 def cmd_filter_lines(args: argparse.Namespace) -> int:
+    import re
+
     pattern = re.compile(args.pattern)
     for line in sys.stdin:
         if pattern.match(line.strip()):
