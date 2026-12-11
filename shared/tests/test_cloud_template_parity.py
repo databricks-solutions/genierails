@@ -1,9 +1,11 @@
 """The aws/ and azure/ CI samples stay copies of each other.
 
 Every pipeline sample ships twice, once per cloud, so customers copy one file
-with no templating step. The copies must not drift: after the cloud name is
-swapped (aws -> azure), the only lines that may differ are the cloud-specific
-ones pinned below (how the dev rehearsal authenticates to its state backend).
+with no templating step. The copies must not drift: after the allowlisted
+cloud-name occurrences (CLOUD_NAME_SITES) are swapped aws -> azure, the only
+lines that may differ are the cloud-specific ones pinned below (how the dev
+rehearsal authenticates to its state backend). Any other "aws" stays as is, so
+a copy that wrongly says "azure" where both should say "aws" is caught.
 
 A failure here means one copy was edited without the other. Make the same
 change in both. If the change really is cloud-specific, add the new lines to
@@ -85,8 +87,33 @@ CLOUD_SPECIFIC: dict[str, dict[str, set[str]]] = {
 }
 
 
+# The places a sample names its own cloud. "{cloud}" is the cloud name; only
+# these exact sites are swapped aws -> azure before diffing.
+CLOUD_NAME_SITES = (
+    "({cloud})",                          # workflow / pipeline display names
+    "working-directory: {cloud}",         # GitHub defaults.run
+    "workingDirectory: {cloud}",          # Azure DevOps steps
+    "'{cloud}/**'",                       # GitHub paths filter
+    "include: [{cloud}, shared]",         # Azure DevOps paths filter
+    "changes {cloud}/ or shared/",        # obsolete-run comment and error text
+    "genierails-dev-{cloud}",             # Azure DevOps dev pipeline name
+    "genierails-dev-receipt-{cloud}-",    # receipt artifact name
+    "genierails-prod-maintain-{cloud}",   # GitHub concurrency group
+    "genierails-state/{cloud}/",          # receipt path under the state dir
+)
+
+
+def _site_pattern(site: str, cloud: str) -> re.Pattern[str]:
+    before, after = (re.escape(part) for part in site.split("{cloud}"))
+    # A site ending in the cloud name must not match a longer token (aws-x, awsx).
+    tail = "" if after else r"(?![\w-])"
+    return re.compile(before + re.escape(cloud) + after + tail)
+
+
 def _to_azure(text: str) -> str:
-    return re.sub(r"\baws\b", "azure", text)
+    for site in CLOUD_NAME_SITES:
+        text = _site_pattern(site, "aws").sub(lambda _m, s=site: s.replace("{cloud}", "azure"), text)
+    return text
 
 
 def _differing_lines(aws_text: str, azure_text: str) -> tuple[list[str], list[str]]:
@@ -130,6 +157,23 @@ def test_pinned_cloud_specific_lines_still_exist(sample):
     only_aws, only_azure = _differing_lines((ROOT / "aws" / sample).read_text(), (ROOT / "azure" / sample).read_text())
     assert {_to_azure(a) for a in CLOUD_SPECIFIC[sample]["aws"]} <= set(only_aws)
     assert CLOUD_SPECIFIC[sample]["azure"] <= set(only_azure)
+
+
+@pytest.mark.parametrize("site", CLOUD_NAME_SITES)
+def test_every_cloud_name_site_still_occurs_in_both_clouds(site):
+    """A stale site would let a future, unrelated match be swapped silently."""
+    aws_hits = sum(len(_site_pattern(site, "aws").findall((ROOT / "aws" / s).read_text())) for s in SAMPLES)
+    azure_hits = sum(len(_site_pattern(site, "azure").findall((ROOT / "azure" / s).read_text())) for s in SAMPLES)
+    assert aws_hits and aws_hits == azure_hits, (site, aws_hits, azure_hits)
+
+
+def test_only_allowlisted_cloud_names_are_swapped():
+    assert _differing_lines("use aws CLI\n", "use azure CLI\n") == (["use aws CLI"], ["use azure CLI"])
+    assert _differing_lines("aws-region: x\n", "azure-region: x\n") == (["aws-region: x"], ["azure-region: x"])
+    assert _differing_lines("workingDirectory: aws-x\n", "workingDirectory: azure-x\n")[0] == ["workingDirectory: aws-x"]
+    aws = ("name: GenieRails dev (aws)\n    working-directory: aws\n      - 'aws/**'\n"
+           "  group: genierails-prod-maintain-aws\n  path: genierails-state/aws/dev/\n")
+    assert _differing_lines(aws, aws.replace("aws", "azure")) == ([], [])
 
 
 def test_drift_in_a_shared_line_is_caught():
