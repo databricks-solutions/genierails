@@ -25,6 +25,34 @@ Pass the group→tier mapping through Make:
 make generate GENERATE_ARGS='--groups "Finance_Analyst,Clinical_Staff"'
 ```
 
+### Model selection
+
+Generation resolves the model in this order:
+
+| Provider | Precedence (highest first) |
+|----------|----------------------------|
+| Databricks | `--model` → `MODEL_ENDPOINT` → built-in Databricks default |
+| Anthropic | `--model` → `GENIERAILS_ANTHROPIC_MODEL` → built-in Anthropic default |
+| OpenAI | `--model` → `GENIERAILS_OPENAI_MODEL` → built-in OpenAI default |
+
+`MODEL_ENDPOINT` is Databricks-only; Anthropic and OpenAI ignore it. Empty
+environment variables are treated as unset.
+
+```bash
+make generate GENERATE_ARGS='--model <model-or-endpoint-name>'
+MODEL_ENDPOINT=<model-or-endpoint-name> make generate
+GENIERAILS_ANTHROPIC_MODEL=<model-name> make generate GENERATE_ARGS='--provider anthropic'
+python ../../generate_abac.py --provider anthropic --model <anthropic-model-name>
+```
+
+For the default `databricks` provider, use a Databricks Foundation Model API
+endpoint name available in your workspace. A variable already exported in the
+shell is forwarded by `make`. GNU Make also forwards command-line variables to
+recipes, so both `MODEL_ENDPOINT=name make generate` and
+`make generate MODEL_ENDPOINT=name` work without a target-specific export.
+Provider-specific variables exported by the shell are inherited; `--model`
+through `GENERATE_ARGS` is the most explicit one-run override.
+
 ## IdP-Synced Groups (default)
 
 **GenieRails consumes IdP-owned groups by default; it never mints them in the normal path.** Ownership is split cleanly:
