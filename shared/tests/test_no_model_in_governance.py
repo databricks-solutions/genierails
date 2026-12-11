@@ -35,6 +35,11 @@ from scripts.release_gate import env_fingerprint
 from tests.test_check_target import _commit, _make as _check_make, _state, promoted, repo  # noqa: F401 (fixtures)
 from tests.test_deterministic_generate import _generate, env_dir  # noqa: F401 (fixture)
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / "shared"
 MAKEFILE = SHARED / "Makefile.shared"
@@ -343,7 +348,7 @@ def test_release_and_maintain_reach_no_model(tmp_path, tripwire, target):
 
     env_dir = tmp_path / "prod"
     (env_dir / "generated").mkdir(parents=True)
-    (env_dir / "env.auto.tfvars").write_text("business_access_enabled = true\n")
+    (env_dir / "env.auto.tfvars").write_text(_legacy("business_access_enabled = true\n"))
     _write_drafts(env_dir)
     audit = tmp_path / "audit.py"
     audit.write_text("raise SystemExit(0)\n")
@@ -356,7 +361,12 @@ def test_release_and_maintain_reach_no_model(tmp_path, tripwire, target):
 
 
 def test_rehearse_reaches_no_model(tmp_path, tripwire):
-    result = subprocess.run(["make", "rehearse", "ENV=dev", "VERIFY_KEY_COLUMN=customer_id", f"MAKE={_stub_make(tmp_path)}"],
+    # The legacy rehearse sequence: an env with no governance_mode is deterministic.
+    env_dir = tmp_path / "envs" / "dev"
+    env_dir.mkdir(parents=True)
+    (env_dir / "env.auto.tfvars").write_text('governance_mode = "legacy"\n')
+    result = subprocess.run(["make", "rehearse", "ENV=dev", f"ENV_DIR={env_dir}", "VERIFY_KEY_COLUMN=customer_id",
+                             f"MAKE={_stub_make(tmp_path)}"],
                             cwd=ROOT / "aws", text=True, capture_output=True, env=_clean_env())
     assert result.returncode == 0, result.stdout + result.stderr
     assert _tripped(tripwire) == []

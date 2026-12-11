@@ -202,7 +202,7 @@ def derive_assignments(
         )
     if ddl_out is not None:
         refresh_fetched_ddl(table_refs, runtime, footprint, ddl_out)
-    if runtime.get("governance_mode", "legacy") == "deterministic":
+    if runtime.get("governance_mode", "deterministic") == "deterministic":
         ddl_text = (ddl_out.read_text() if ddl_out is not None
                     else fetched_ddl_text(table_refs, runtime, footprint))
         if classes_out is not None:

@@ -35,6 +35,11 @@ pytestmark = pytest.mark.gnu_make
 DET = 'governance_mode = "deterministic"\n'
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 def _refusal(env, source):
     return (f"ERROR: make generate ENV={env} refused: ENV={env} is a deterministic env promoted from {source}, "
             f"so envs/{env}/generated/ comes only from promote-to")
@@ -58,7 +63,7 @@ def _assert_refused(result, env, source, tree, before):
 
 def _env(envs, name, text):
     (envs / name).mkdir(parents=True, exist_ok=True)
-    (envs / name / "env.auto.tfvars").write_text(text)
+    (envs / name / "env.auto.tfvars").write_text(_legacy(text))
     return envs / name
 
 
@@ -492,7 +497,7 @@ def test_generate_guard_cli(tmp_path, capsys, name, text, refused):
         _env(envs, "dev", DET)
     (envs / name).mkdir(parents=True, exist_ok=True)
     if text:
-        (envs / name / "env.auto.tfvars").write_text(text)
+        (envs / name / "env.auto.tfvars").write_text(_legacy(text))
     rc, err = _guard(envs, name, capsys)
     assert rc == (1 if refused else 0), err
     assert (f"make generate ENV={name} refused" in err) is refused

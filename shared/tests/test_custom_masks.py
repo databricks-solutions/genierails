@@ -33,6 +33,11 @@ from tests.test_ai_helpers import (  # noqa: F401 (fixtures)
 )
 from weakening import GovernanceState, Protection, check_weakenings, find_weakenings
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / "shared"
 NAME = "custom_postcode_area"
@@ -332,7 +337,7 @@ def _validate(env_dir, tag_treatments=None, extra=""):
     text = (env_dir / "env.auto.tfvars").read_text()
     if tag_treatments:
         text += "tag_treatments = {\n" + "".join(f'  "{k}" = "{v}"\n' for k, v in tag_treatments.items()) + "}\n"
-    (env_dir / "env.auto.tfvars").write_text(text + extra)
+    (env_dir / "env.auto.tfvars").write_text(_legacy(text + extra))
     return subprocess.run([sys.executable, str(SHARED / "scripts" / "validate_env_config.py"),
                            str(env_dir / "env.auto.tfvars")], text=True, capture_output=True)
 
@@ -416,7 +421,7 @@ def test_validate_refuses_other_files_and_symlinks_in_custom_masks(envs, tmp_pat
 
 def test_validate_refuses_custom_masks_in_a_legacy_env(envs):
     dev = envs / "dev"
-    (dev / "env.auto.tfvars").write_text('access_tier_groups = ["t1", "t2", "t3"]\n')
+    (dev / "env.auto.tfvars").write_text(_legacy('access_tier_groups = ["t1", "t2", "t3"]\n'))
     _write_mask(dev)
     result = _validate(dev)
     assert result.returncode == 1 and 'custom_masks/ needs governance_mode = "deterministic"' in result.stderr
@@ -433,7 +438,7 @@ def test_validate_refuses_a_never_raw_class_mapped_to_a_custom_mask(envs):
 
 def test_treatment_versions_can_only_make_a_custom_mask_stricter(envs):
     library = custom_masks.effective_library(_write_mask(envs / "dev").parent.parent)
-    base = {"access_tier_groups": TIERS, "tag_treatments": {"class.postcode": NAME}}
+    base = {"governance_mode": "legacy", "access_tier_groups": TIERS, "tag_treatments": {"class.postcode": NAME}}
     assert validate_config(base | {"treatment_versions": {NAME: {"partial": "redacted"}}}, library=library) == []
     assert validate_config(base | {"treatment_versions": {NAME: {"partial": NAME}}}, library=library) == []
     errors = validate_config(base | {"treatment_versions": {NAME: {"partial": "last4"}}}, library=library)
@@ -652,7 +657,7 @@ def test_scaffold_through_a_promoted_chain_maps_in_dev_with_devs_custom_masks(en
 
     dev, staging, uat = envs / "dev", envs / "staging", envs / "uat"
     uat.mkdir()
-    (uat / "env.auto.tfvars").write_text((dev / "env.auto.tfvars").read_text() + 'promote_from = "staging"\n')
+    (uat / "env.auto.tfvars").write_text(_legacy((dev / "env.auto.tfvars").read_text() + 'promote_from = "staging"\n'))
     staging_before = (staging / "env.auto.tfvars").read_bytes()
     monkeypatch.setattr(scaffold_treatments, "_offline_markers", lambda _p: [(COLUMN, "class.postcode", "postcode")])
     with pytest.raises(ValueError, match=re.escape(
@@ -671,7 +676,7 @@ def test_scaffold_from_a_root_other_than_dev_refuses_custom_masks_it_can_never_g
 
     qa, rel = envs / "qa", envs / "rel"
     rel.mkdir()
-    (rel / "env.auto.tfvars").write_text((qa / "env.auto.tfvars").read_text() + 'promote_from = "qa"\n')
+    (rel / "env.auto.tfvars").write_text(_legacy((qa / "env.auto.tfvars").read_text() + 'promote_from = "qa"\n'))
     _write_mask(envs / "dev")
     qa_before = (qa / "env.auto.tfvars").read_bytes()
     monkeypatch.setattr(scaffold_treatments, "_offline_markers", lambda _p: [(COLUMN, "class.postcode", "postcode")])
@@ -713,8 +718,8 @@ def test_verify_access_spec_reads_the_envs_custom_masks(envs):
 
     dev = envs / "dev"
     _write_mask(dev)
-    (dev / "env.auto.tfvars").write_text((dev / "env.auto.tfvars").read_text()
-                                         + f'tag_treatments = {{ "class.postcode" = "{NAME}" }}\n')
+    (dev / "env.auto.tfvars").write_text(_legacy((dev / "env.auto.tfvars").read_text()
+                                         + f'tag_treatments = {{ "class.postcode" = "{NAME}" }}\n'))
     model = _model(dev)
     cfg = {"tag_assignments": model.tag_assignments, "fgac_policies": model.fgac_policies}
     hcl = dev / "split.auto.tfvars"

@@ -15,6 +15,8 @@ mock_provider "databricks" {
 mock_provider "time" {}
 
 variables {
+  # No governance_mode was legacy before deterministic became the default.
+  governance_mode           = "legacy"
   databricks_account_id     = "account"
   databricks_client_id      = "service-principal"
   databricks_client_secret  = "secret"

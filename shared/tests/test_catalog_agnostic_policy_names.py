@@ -470,6 +470,7 @@ def _policy_plan(tmp_path: Path, generated: Path) -> dict[str, tuple[list[str], 
     da = env / "data_access"
     (da / "masking_functions.sql").write_text("SELECT 1;\n")
     (da / "auth.auto.tfvars").write_text(
+        'governance_mode = "legacy"\n'  # this plan runs legacy (no line: deterministic)
         'databricks_account_id = "account"\ndatabricks_client_id = "sp"\n'
         'databricks_client_secret = "secret"\n'
         'databricks_workspace_host = "https://example.invalid"\n'

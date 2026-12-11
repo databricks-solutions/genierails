@@ -333,6 +333,11 @@ else:
 '''.replace("@ROOT_MAIN@", str(SHARED / "roots" / "data_access" / "main.tf")).replace("@SHARED@", str(SHARED))
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 # -- the env -------------------------------------------------------------------
 def write_env(env_dir: Path, *, tiers=TIERS, versions=None, columns=("email",), classes=("email_address",),
               mode="deterministic", exempt=(), deployer=""):
@@ -764,7 +769,7 @@ def new_value(gen_a, gen_b):
 def test_legacy_env_is_never_staged_and_changes_nothing(tmp_path, monkeypatch, capsys):
     env_dir = tmp_path / "envs" / "dev"
     env_dir.mkdir(parents=True)
-    (env_dir / "env.auto.tfvars").write_text('genie_space_id = "x"\n')  # governance_mode unset: legacy
+    (env_dir / "env.auto.tfvars").write_text(_legacy('genie_space_id = "x"\n'))  # an explicitly legacy env
     calls = []
     controller = spa.Controller(env_dir, "dev", run=lambda *a, **k: calls.append(a))
     for command in ("run", "confirm", "abandon", "describe"):

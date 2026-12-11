@@ -521,7 +521,7 @@ def _group_map_inputs(args) -> tuple[dict[str, str], set[str], list[str] | None]
         return {}, set(), None
     hcl2 = import_hcl2()
     dest = hcl2.loads(args.group_map_env.read_text())
-    if dest.get("governance_mode", "legacy") != "deterministic":
+    if dest.get("governance_mode", "deterministic") != "deterministic":
         return {}, set(), None
     source = hcl2.loads(args.source_env.read_text()) if args.source_env and args.source_env.is_file() else {}
     return ({str(k): str(v) for k, v in (dest.get("group_map") or {}).items()},

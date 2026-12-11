@@ -17,6 +17,11 @@ from scripts.merge_space_configs import (  # noqa: E402
     sql_tokens,
 )
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 SHARED = Path(__file__).parent.parent
 AMOUNT = "dev_fin.payments.payments.amount"
 EMAIL = "dev_fin.payments.customers.email"
@@ -624,8 +629,8 @@ def env_dir(tmp_path, monkeypatch):
         'databricks_client_secret = "env-secret"\n'
     )
     (tmp_path / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Payments", uc_tables = '
-        '["dev_fin.payments.customers", "dev_fin.payments.payments"] }]\n'
+        _legacy('genie_spaces = [{ name = "Payments", uc_tables = '
+        '["dev_fin.payments.customers", "dev_fin.payments.payments"] }]\n')
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(generate_abac, "WORK_DIR", tmp_path)

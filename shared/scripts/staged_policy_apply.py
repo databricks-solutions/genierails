@@ -127,7 +127,7 @@ def _now() -> str:
 
 
 def governance_mode(env_dir: Path) -> str:
-    return str(pg._load(env_dir / "env.auto.tfvars").get("governance_mode") or "legacy")
+    return str(pg._load(env_dir / "env.auto.tfvars").get("governance_mode") or "deterministic")
 
 
 def journal_path(env_dir: Path) -> Path:

@@ -17,6 +17,11 @@ import pytest
 
 from scripts import environment_lock, release_gate as rg, state_layout
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / "shared"
 RUNNER = SHARED / "scripts" / "terraform_layer.sh"
@@ -119,7 +124,7 @@ def test_ci_exception_is_only_canonical_unpromoted_dev(tmp_path, cloud, goals_re
     envs_alias.symlink_to(cloud_dir / "envs")
     assert not state_layout.ci_allowed(envs_alias / "dev", "dev", cloud_dir)
     assert not state_layout.ci_allowed(dev, "dev", cloud_dir, tmp_path / "other-cloud-root")
-    (dev / "env.auto.tfvars").write_text('promote_from = "qa"\n')
+    (dev / "env.auto.tfvars").write_text(_legacy('promote_from = "qa"\n'))
     assert not state_layout.ci_allowed(dev, "dev", cloud_dir)
 
 

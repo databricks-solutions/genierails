@@ -28,7 +28,7 @@ from scripts import environment_lock
 ROOT = Path(__file__).resolve().parents[2]
 DET = 'governance_mode = "deterministic"\naccess_tier_groups = ["analysts", "viewers"]\n'
 PROMOTED = DET + 'promote_from = "dev"\ncatalog_map = { "dev_cat" = "prod_cat" }\n'
-LEGACY = 'promote_from = "dev"\n'
+LEGACY = 'governance_mode = "legacy"\npromote_from = "dev"\n'
 STUB = f"#!{sys.executable}\nimport json, os, sys\n" \
        "open(os.environ['SIDE_DOOR_LOG'], 'a').write(json.dumps([os.path.basename(sys.argv[0])] + sys.argv[1:]) + '\\n')\n"
 

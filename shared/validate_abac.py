@@ -1443,8 +1443,12 @@ def load_validation_context(cfg: dict, result: ValidationResult, tfvars_path: Pa
             env_parse_failed = True
             result.error(f"Could not parse {env_path}: {e}")
 
-    if env_path is not None and not env_parse_failed:
-        env_governance_mode = env_cfg.get("governance_mode", "legacy")
+    # The shared account env has no governance mode (setup strips the
+    # deterministic defaults from it): the default must not make its layer
+    # deterministic, nor require a per-env deployer there.
+    governed_env = env_path is not None and not env_parse_failed and parent_name != "account"
+    if governed_env:
+        env_governance_mode = env_cfg.get("governance_mode", "deterministic")
         generated_governance_mode = cfg.get("governance_mode")
         if (
             is_generated
@@ -1472,7 +1476,7 @@ def load_validation_context(cfg: dict, result: ValidationResult, tfvars_path: Pa
                 result.error(f"{key}: 'unknown' is reserved for Unity Catalog deleted-principal placeholders")
     if str(merged.get("deployer_principal_id") or "").casefold() == RESERVED_UNKNOWN_PRINCIPAL:
         result.error("deployer_principal_id: 'unknown' is reserved for Unity Catalog deleted-principal placeholders")
-    if env_path is not None and not env_parse_failed:
+    if governed_env:
         from deployer_identity import validation_errors as deployer_errors
 
         for error in deployer_errors(env_cfg):

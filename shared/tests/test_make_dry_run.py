@@ -12,6 +12,11 @@ import pytest
 from tests import script_stubs
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 ROOT = Path(__file__).parents[2]
 CLOUD_ROOT = ROOT / "aws"
 
@@ -26,7 +31,7 @@ def _write_valid_env(env_dir):
         "genie_spaces = []",
         'genie_spaces = [{ name = "Fixture", genie_space_id = "fixture-id", acl_groups = ["ops"] }]',
     )
-    (env_dir / "env.auto.tfvars").write_text(text)
+    (env_dir / "env.auto.tfvars").write_text(_legacy(text))
 
 
 def test_offline_evidence_does_not_resolve_a_terraform_warehouse():
@@ -474,7 +479,7 @@ def test_apply_flags_reach_the_layer_and_change_fingerprint(tmp_path):
     env_dir.mkdir()
     (env_dir / "abac.auto.tfvars").write_text("# present\n")
     (env_dir / "env.auto.tfvars").write_text(
-        'coverage_gate_max_age = "6h"\n'
+        _legacy('coverage_gate_max_age = "6h"\n')
     )
 
     runner_log = tmp_path / "runner.log"

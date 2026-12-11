@@ -225,7 +225,7 @@ def validate_config(
     adopted custom masks are known treatments, like the mask library's.
     """
     errors: list[str] = []
-    governance_mode = cfg.get("governance_mode", "legacy")
+    governance_mode = cfg.get("governance_mode", "deterministic")
     if not isinstance(governance_mode, str) or governance_mode not in {"legacy", "deterministic"}:
         errors.append("governance_mode must be legacy or deterministic")
     raw_exempt = cfg.get("raw_exempt_principals", [])

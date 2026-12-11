@@ -70,7 +70,7 @@ def env_config(env_dir: Path, cfg: Mapping | None = None) -> dict:
 
 
 def deterministic(cfg: Mapping) -> bool:
-    return cfg.get("governance_mode", "legacy") == "deterministic"
+    return cfg.get("governance_mode", "deterministic") == "deterministic"
 
 
 def full_name(name: str, uc_catalog: str = "") -> str:
@@ -128,7 +128,7 @@ def covered(table: str, table_readers: Mapping[str, Iterable[str]]) -> bool:
 def validation_errors(cfg: Mapping) -> list[str]:
     """Schema errors for ``table_readers`` (validate_config adds them)."""
     errors: list[str] = []
-    mode = cfg.get("governance_mode", "legacy")
+    mode = cfg.get("governance_mode", "deterministic")
     readers = cfg.get(SETTING)
     if readers is None:
         return errors

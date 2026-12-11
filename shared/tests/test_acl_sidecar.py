@@ -23,6 +23,11 @@ from scripts.split_abac_config import (  # noqa: E402
 )
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 SHARED = Path(__file__).parent.parent
 
 
@@ -30,10 +35,10 @@ def test_cross_env_promote_rederives_destination_acl_before_split(tmp_path):
     dest = tmp_path / "prod"
     generated = dest / "generated"
     generated.mkdir(parents=True)
-    (dest / "env.auto.tfvars").write_text('''genie_spaces = [
+    (dest / "env.auto.tfvars").write_text(_legacy('''genie_spaces = [
   { name = "Pay", uc_tables = ["prod_pay.s.t"] }
 ]
-''')
+'''))
     (generated / "abac.auto.tfvars").write_text('''
 groups = { pay_g = {} other_g = {} }
 fgac_policies = [
@@ -560,7 +565,7 @@ def test_promote_failure_is_nonzero_and_invalidates_stale_layers(tmp_path, failu
         f"include {SHARED / 'Makefile.shared'}\n"
     )
     (env / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Pay", uc_tables = ["newcat.s.t"] }]\n'
+        _legacy('genie_spaces = [{ name = "Pay", uc_tables = ["newcat.s.t"] }]\n')
     )
     if failure == "derive":
         (generated / "abac.auto.tfvars").write_text(
@@ -603,7 +608,7 @@ def test_per_space_rename_removes_old_key_atomically(tmp_path):
     per_space = generated / "spaces" / "old_name"
     per_space.mkdir(parents=True)
     (tmp_path / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "New Name", uc_tables = [], acl_groups = [] }]\n'
+        _legacy('genie_spaces = [{ name = "New Name", uc_tables = [], acl_groups = [] }]\n')
     )
     assembled = generated / "abac.auto.tfvars"
     assembled.write_text(
@@ -626,7 +631,7 @@ def test_per_space_id_only_rename_drops_orphan_config_with_warning(tmp_path):
     per_space = generated / "spaces" / "new_name"
     per_space.mkdir(parents=True)
     (tmp_path / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ genie_space_id = "s1", uc_tables = [], acl_groups = [] }]\n'
+        _legacy('genie_spaces = [{ genie_space_id = "s1", uc_tables = [], acl_groups = [] }]\n')
     )
     assembled = generated / "abac.auto.tfvars"
     assembled.write_text('''
@@ -652,7 +657,7 @@ def test_per_space_merge_aborts_on_invalid_environment_without_writing(tmp_path)
     generated = tmp_path / "generated"
     per_space = generated / "spaces" / "pay"
     per_space.mkdir(parents=True)
-    (tmp_path / "env.auto.tfvars").write_text("genie_spaces = [ broken\n")
+    (tmp_path / "env.auto.tfvars").write_text(_legacy("genie_spaces = [ broken\n"))
     assembled = generated / "abac.auto.tfvars"
     original = 'genie_space_configs = { Existing = { acl_groups = ["safe"] } }\n'
     assembled.write_text(original)
@@ -673,7 +678,7 @@ def test_unknown_id_only_space_fails_closed_without_canonical_name(tmp_path):
     per_space = generated / "spaces" / "pay"
     per_space.mkdir(parents=True)
     (tmp_path / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ genie_space_id = "unknown-id", uc_tables = [] }]\n'
+        _legacy('genie_spaces = [{ genie_space_id = "unknown-id", uc_tables = [] }]\n')
     )
     assembled = generated / "abac.auto.tfvars"
     assembled.write_text(
@@ -697,7 +702,7 @@ def test_just_merged_config_is_never_pruned_as_orphan(tmp_path):
     per_space = generated / "spaces" / "new"
     per_space.mkdir(parents=True)
     (tmp_path / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ name = "Active", uc_tables = [], acl_groups = [] }]\n'
+        _legacy('genie_spaces = [{ name = "Active", uc_tables = [], acl_groups = [] }]\n')
     )
     assembled = generated / "abac.auto.tfvars"
     assembled.write_text(
@@ -744,11 +749,11 @@ def test_cross_env_promote_preserves_id_only_canonical_acl_in_both_layers(tmp_pa
         f"SHARED_ROOT := {SHARED}\nCLOUD_ROOT := {cloud}\nCLOUD := aws\n"
         f"include {SHARED / 'Makefile.shared'}\n"
     )
-    (dev / "env.auto.tfvars").write_text('''genie_spaces = [
+    (dev / "env.auto.tfvars").write_text(_legacy('''genie_spaces = [
   { genie_space_id = "s1", uc_tables = ["paycat.s.t"], acl_groups = ["pay_override"] },
   { name = "HR", genie_space_id = "s2", uc_tables = ["hrcat.s.t"], acl_groups = [] },
 ]
-''')
+'''))
     (generated / "abac.auto.tfvars").write_text('''
 groups = { pay_group = {}, hr_group = {}, pay_override = {} }
 fgac_policies = [
@@ -859,8 +864,8 @@ def _genie_mode_import(tmp_path):
         f"include {SHARED / 'Makefile.shared'}\n"
     )
     (env / "env.auto.tfvars").write_text(
-        'genie_spaces = [{ genie_space_id = "01abc" }]\n'
-        'access_tier_groups = ["tier_a", "tier_b"]\n'
+        _legacy('genie_spaces = [{ genie_space_id = "01abc" }]\n'
+        'access_tier_groups = ["tier_a", "tier_b"]\n')
     )
     (env / "data_access" / "discovered_uc_tables.auto.tfvars").write_text(
         'discovered_uc_tables = ["dev_cat.s.t"]\n'
@@ -937,11 +942,11 @@ def _tiered_acl(tmp_path, tiers_line, policies):
     env_dir = tmp_path / "dev"
     generated = env_dir / "generated"
     generated.mkdir(parents=True)
-    (env_dir / "env.auto.tfvars").write_text(f'''genie_spaces = [
+    (env_dir / "env.auto.tfvars").write_text(_legacy(f'''genie_spaces = [
   {{ name = "Pay", uc_tables = ["dev_pay.s.t"] }}
 ]
 {tiers_line}
-''')
+'''))
     abac = generated / "abac.auto.tfvars"
     abac.write_text(f'''
 groups = {{ ops_g = {{}} analysts_g = {{}} viewers_g = {{}} }}

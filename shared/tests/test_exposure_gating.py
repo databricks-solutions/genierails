@@ -10,6 +10,11 @@ import pytest
 from tests.terraform_helpers import shared_copy, tf, tf_env, tf_init
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 SHARED = Path(__file__).parents[1]
 
 
@@ -69,7 +74,7 @@ def _guard_workspace_config(tmp_path, env_file, *make_args, environ=None, nested
     recursive make), with make_args on the OUTER command line."""
     env_dir = tmp_path / "envs" / "dev"
     env_dir.mkdir(parents=True)
-    (env_dir / "env.auto.tfvars").write_text(env_file)
+    (env_dir / "env.auto.tfvars").write_text(_legacy(env_file))
     env = {k: v for k, v in os.environ.items()
            if k not in ("MAKEFLAGS", "MAKELEVEL", "APPLY_FLAGS", "TF_VAR_business_access_enabled")}
     env.update(environ or {})
@@ -106,7 +111,7 @@ def test_setting_the_retired_flag_warns_once_and_does_not_fail(tmp_path, value):
     result = _guard_workspace_config(tmp_path, f'business_access_enabled = {value}\nsql_warehouse_id = ""\n')
     _assert_one_warning(result, "envs/dev/env.auto.tfvars")
     # Warning only: the file is left exactly as it was.
-    assert (tmp_path / "envs/dev/env.auto.tfvars").read_text().startswith(f"business_access_enabled = {value}")
+    assert (tmp_path / "envs/dev/env.auto.tfvars").read_text().startswith(_legacy(f"business_access_enabled = {value}"))
 
 
 @pytest.mark.parametrize("flags", [

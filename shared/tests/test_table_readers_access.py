@@ -34,6 +34,11 @@ from deterministic_governance import validate_config  # noqa: E402
 from scripts import agent_coverage as ac  # noqa: E402
 from scripts import release_helpers  # noqa: E402
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 TIERS = ["raw", "partial", "full"]
 needs_make = pytest.mark.skipif(shutil.which("make") is None, reason="make not installed")
 
@@ -56,7 +61,7 @@ def _env(tmp_path, text, discovered=None, name="dev"):
     if 'governance_mode = "deterministic"' in text and "deployer_principal_id" not in text:
         text += DEPLOYER_LINE
         (env / "auth.auto.tfvars").write_text(f'databricks_client_id = "{SP}"\n')
-    (env / "env.auto.tfvars").write_text(text)
+    (env / "env.auto.tfvars").write_text(_legacy(text))
     if discovered is not None:
         tables = sorted({t for ts in discovered.values() for t in ts})
         owners = {t: sorted(a for a, ts in discovered.items() if t in ts) for t in tables}
@@ -301,7 +306,7 @@ def test_proposals_happen_once_per_agent_so_a_removed_entry_stays_removed(tmp_pa
     tr.main(["propose", "--env-dir", str(env)])
     assert hcl2.loads((env / "env.auto.tfvars").read_text())["table_readers"] == {"cat.sch.orders": ["partial", "raw"]}
     # The reviewer removes it (to revoke): the next generate doesn't put it back.
-    (env / "env.auto.tfvars").write_text(AGENT_ENV + "table_readers = {}\n")
+    (env / "env.auto.tfvars").write_text(_legacy(AGENT_ENV + "table_readers = {}\n"))
     tr.main(["propose", "--env-dir", str(env)])
     assert hcl2.loads((env / "env.auto.tfvars").read_text())["table_readers"] == {}
 
@@ -317,7 +322,7 @@ def test_proposals_leave_out_groups_that_cannot_be_readers(tmp_path):
 
 
 def test_no_proposals_for_legacy(tmp_path):
-    env = _env(tmp_path, AGENT_ENV.replace('governance_mode = "deterministic"\n', ""), {"Sales": ["cat.sch.orders"]})
+    env = _env(tmp_path, AGENT_ENV.replace('governance_mode = "deterministic"\n', 'governance_mode = "legacy"\n'), {"Sales": ["cat.sch.orders"]})
     assert tr.proposals(env) == ({}, [])
 
 
@@ -554,10 +559,10 @@ def _promote(tmp_path, source_text, dest_text):
     source = tmp_path / "envs" / "dev"
     dest = tmp_path / "envs" / "prod"
     source.mkdir(parents=True, exist_ok=True)
-    (source / "env.auto.tfvars").write_text(source_text)
+    (source / "env.auto.tfvars").write_text(_legacy(source_text))
     if dest_text is not None:
         dest.mkdir(parents=True, exist_ok=True)
-        (dest / "env.auto.tfvars").write_text(dest_text)
+        (dest / "env.auto.tfvars").write_text(_legacy(dest_text))
     result = subprocess.run([sys.executable, str(REMAP), str(source), str(dest), "dev_cat=prod_cat"],
                             text=True, capture_output=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -634,7 +639,7 @@ def test_tiers_are_promoted_on_every_promote_but_seeded_access_is_kept(tmp_path)
 
 
 def test_legacy_destinations_keep_their_own_tiers(tmp_path):
-    cfg, _ = _promote(tmp_path, SOURCE.replace('governance_mode = "deterministic"\n', ""),
+    cfg, _ = _promote(tmp_path, SOURCE.replace('governance_mode = "deterministic"\n', 'governance_mode = "legacy"\n'),
                       'access_tier_groups = ["stale"]\n' + GROUP_MAP.replace("group_map", "# group_map"))
     assert cfg["access_tier_groups"] == ["stale"]
     assert "group_map" not in cfg
@@ -662,8 +667,8 @@ def test_promote_to_refuses_an_everyone_exempt_before_writing_the_env_file(tmp_p
     dest = tmp_path / "envs" / "prod"
     source.mkdir(parents=True)
     dest.mkdir(parents=True)
-    (source / "env.auto.tfvars").write_text(SOURCE)
-    (dest / "env.auto.tfvars").write_text(dest_text)
+    (source / "env.auto.tfvars").write_text(_legacy(SOURCE))
+    (dest / "env.auto.tfvars").write_text(_legacy(dest_text))
     result = subprocess.run([sys.executable, str(REMAP), str(source), str(dest), "dev_cat=prod_cat"],
                             text=True, capture_output=True, timeout=60)
     assert result.returncode == 1 and "which is everyone" in result.stdout and "nothing was written" in result.stdout
@@ -719,7 +724,8 @@ def test_group_map_validation(group_map, error):
 
 
 def test_group_map_is_deterministic_only():
-    assert validate_config({"group_map": {"a": "b"}}) == ['group_map applies only with governance_mode = "deterministic"']
+    assert validate_config({"governance_mode": "legacy", "group_map": {"a": "b"}}) == [
+        'group_map applies only with governance_mode = "deterministic"']
 
 
 def test_a_many_to_one_destination_map_stops_promote(tmp_path):
@@ -727,8 +733,8 @@ def test_a_many_to_one_destination_map_stops_promote(tmp_path):
     dest = tmp_path / "envs" / "prod"
     source.mkdir(parents=True)
     dest.mkdir(parents=True)
-    (source / "env.auto.tfvars").write_text(SOURCE)
-    (dest / "env.auto.tfvars").write_text(PROD + 'group_map = { dev_raw = "p", dev_partial = "p" }\n')
+    (source / "env.auto.tfvars").write_text(_legacy(SOURCE))
+    (dest / "env.auto.tfvars").write_text(_legacy(PROD + 'group_map = { dev_raw = "p", dev_partial = "p" }\n'))
     result = subprocess.run([sys.executable, str(REMAP), str(source), str(dest), "dev_cat=prod_cat"],
                             text=True, capture_output=True, timeout=60)
     assert result.returncode == 1 and "many-to-one" in result.stdout and "nothing was written" in result.stdout
@@ -934,7 +940,7 @@ def test_the_deployer_sp_is_accepted_only_as_the_envs_committed_deployer(tmp_pat
     live = [name for name in LIVE if name != SP] + ["prod_policy_only"]
     assert _check(env, live) == 1  # credentials for SP accept nothing
     assert SP in capsys.readouterr().err
-    (env / "env.auto.tfvars").write_text(MAPPED_PROD + DEPLOYER_LINE)
+    (env / "env.auto.tfvars").write_text(_legacy(MAPPED_PROD + DEPLOYER_LINE))
     assert _check(env, live) == 0
 
 
@@ -991,9 +997,9 @@ def test_a_changed_group_map_needs_its_ack(tmp_path, capsys):
     gm.record_applied(env, gm._load_hcl(env / "env.auto.tfvars"))
     assert _check(env, existing) == 0
     # Retarget one mapping, add one, remove one.
-    (env / "env.auto.tfvars").write_text(MAPPED_PROD.replace(
+    (env / "env.auto.tfvars").write_text(_legacy(MAPPED_PROD.replace(
         'group_map = { dev_raw = "prod_raw", dev_partial = "prod_partial" }',
-        'group_map = { dev_raw = "prod_viewers", dev_viewers = "prod_viewers2" }'))
+        'group_map = { dev_raw = "prod_viewers", dev_viewers = "prod_viewers2" }')))
     existing.append("prod_viewers2")
     capsys.readouterr()
     assert _check(env, existing) == 1
@@ -1230,6 +1236,8 @@ mock_provider "null" {}
 mock_provider "time" {}
 
 variables {
+  # The documented upgrade step: a legacy env sets governance_mode explicitly.
+  governance_mode           = "legacy"
   env_dir                   = "tests/.tmp/legacy0/data_access"
   databricks_account_id     = "account"
   databricks_client_id      = "service-principal"
@@ -1341,6 +1349,8 @@ override_data {
 }
 
 variables {
+  # The documented upgrade step: a legacy env sets governance_mode explicitly.
+  governance_mode           = "legacy"
   env_dir                   = "tests/.tmp/legacy0"
   databricks_account_id     = "account"
   databricks_client_id      = "service-principal"

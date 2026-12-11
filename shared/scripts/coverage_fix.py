@@ -345,7 +345,7 @@ def drift_hint(env_name: str, env_dir: Path, target: str) -> str:
 def _deterministic(env_dir: Path) -> bool:
     path = env_dir / "env.auto.tfvars"
     try:
-        return path.is_file() and hcl2.loads(path.read_text()).get("governance_mode") == "deterministic"
+        return path.is_file() and hcl2.loads(path.read_text()).get("governance_mode", "deterministic") == "deterministic"
     except Exception:
         return False
 
@@ -360,7 +360,7 @@ def _promoted(env_dir: Path) -> bool:
         cfg = hcl2.loads(path.read_text()) if path.is_file() else {}
     except Exception:
         return False
-    return cfg.get("governance_mode") == "deterministic" and bool(cfg.get("promote_from") or env_dir.name == "prod")
+    return cfg.get("governance_mode", "deterministic") == "deterministic" and bool(cfg.get("promote_from") or env_dir.name == "prod")
 
 
 def promotion_chain(env_dir: Path, env_name: str = "") -> list[str]:

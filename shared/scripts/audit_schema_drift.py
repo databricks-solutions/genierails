@@ -705,7 +705,7 @@ def main(argv: list[str] | None = None) -> int:
     governed_keys = resolve_governed_keys(env_dir)
     print(f"  Governed keys: {governed_keys}")
     deterministic = _load_hcl(env_dir / "env.auto.tfvars").get(
-        "governance_mode", "legacy"
+        "governance_mode", "deterministic"
     ) == "deterministic"
 
     config_assignments = extract_config_tag_assignments(env_dir)

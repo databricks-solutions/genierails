@@ -39,7 +39,7 @@ On Databricks compute (a notebook, Job, serverless run or App: `DATABRICKS_RUNTI
 | `GENIERAILS_ALLOW_DATABRICKS_COMPUTE=1` (make command line only), `GENIERAILS_DURABLE_STATE_DIR` (environment variable) | Not supported end to end yet: the opt-in that lets state-changing targets run on Databricks compute. Needs both: the flag on the make command line (a shell variable, an exported variable or `make -e` doesn't count; on Linux neither does an inherited `MAKEFLAGS`), and `GENIERAILS_DURABLE_STATE_DIR` naming an existing durable directory that holds `GENIERAILS_STATE_DIR`. See [pipelines](shared/docs/pipelines.md#databricks-compute). |
 | `ALLOW_TAG_VALUE_REMOVAL=<key>:<value>,...` | `make account-plan` only (a terminal `make rehearse`, or a deterministic `make release` at a terminal, passes it to the `account-plan` it runs, and asks about each removal): the tag-policy values the account manifest may remove (with `WAREHOUSE_ID=<id>` for the usage check). Sorted and recorded in the manifest; approving the manifest approves exactly these removals, and `make apply-account` refuses a different list. Unset: nothing is removed. See [tag-policy values](shared/docs/deterministic-policies.md#tag-policy-values). |
 
-A deterministic env is one with `governance_mode = "deterministic"`; a legacy env is anything else.
+A legacy env is one with `governance_mode = "legacy"`; a deterministic env is anything else (deterministic is the default when `governance_mode` is unset). Legacy is deprecated and kept only as a migration source ([legacy mode](shared/docs/legacy-mode.md)).
 
 ## Commands
 
@@ -223,7 +223,7 @@ Credentials only. Never commit it.
 
 | Setting | Type | Default | Meaning |
 |---|---|---|---|
-| `governance_mode` | string, `"legacy"` or `"deterministic"` | `"legacy"` | Selects deterministic governance (the template and new workspace envs set `"deterministic"`). |
+| `governance_mode` | string, `"legacy"` or `"deterministic"` | `"deterministic"` | Selects the governance implementation. `"legacy"` is deprecated (a migration source only; plans and applies print a deprecation warning) and must be set explicitly: an env with no `governance_mode` is deterministic. See [legacy mode](shared/docs/legacy-mode.md#upgrading-a-legacy-env). |
 | `access_tier_groups` | list(string), unique, non-empty | `[]` | IdP groups ordered most to least privileged: the first sees raw, the last fully masked, any between partial. |
 | `table_readers` | map(list(string)) | `null` | Deterministic envs: `"cat.sch.tbl"` or `"cat.sch.*"` to the tier groups or `raw_exempt_principals` granted `SELECT`; the only source of `SELECT`. See [access](shared/docs/access.md). |
 | `raw_exempt_principals` | list(string), group names (no `@`) | `[]` | Groups that see raw values except for never-raw treatments. |

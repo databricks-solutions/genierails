@@ -23,6 +23,11 @@ import pytest
 from shared.scripts import check_env
 from shared.scripts.exposure_token import ENV_VAR as EXPOSURE_TOKEN_ENV, mint as mint_exposure_token
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / "shared"
 
@@ -147,7 +152,7 @@ def _build(tmp_path, dev_env, discovered=None):
     (repo / "aws" / "envs" / "account").mkdir()
     shutil.copy2(ROOT / "aws" / "Makefile", repo / "aws" / "Makefile")
     (repo / "shared").symlink_to(SHARED)
-    (dev / "env.auto.tfvars").write_text(dev_env)
+    (dev / "env.auto.tfvars").write_text(_legacy(dev_env))
     if discovered:
         (dev / "data_access").mkdir()
         (dev / "data_access" / "discovered_uc_tables.auto.tfvars").write_text(discovered)
@@ -484,7 +489,7 @@ class WorkspaceClient:
 
 def test_legacy_check_skips_regeneration_with_a_note(repo, tmp_path):
     env_file = _envs(repo) / "dev" / "env.auto.tfvars"
-    env_file.write_text(env_file.read_text().replace('governance_mode = "deterministic"\n', ""))
+    env_file.write_text(env_file.read_text().replace('governance_mode = "deterministic"\n', 'governance_mode = "legacy"\n'))
     split = _envs(repo) / "dev" / "data_access" / "abac.auto.tfvars"
     split.write_text(split.read_text() + "\n# hand edit\n")
     _commit(repo, "legacy")
@@ -500,7 +505,7 @@ def test_legacy_check_skips_regeneration_with_a_note(repo, tmp_path):
 def test_legacy_check_validates_committed_split_config_without_generated(repo, tmp_path):
     dev = _envs(repo) / "dev"
     env_file = dev / "env.auto.tfvars"
-    env_file.write_text(env_file.read_text().replace('governance_mode = "deterministic"\n', ""))
+    env_file.write_text(env_file.read_text().replace('governance_mode = "deterministic"\n', 'governance_mode = "legacy"\n'))
     shutil.rmtree(dev / "generated")
     split = dev / "data_access" / "abac.auto.tfvars"
     split.write_text(split.read_text().replace('to_principals = ["pay_group"]',
@@ -679,7 +684,7 @@ def test_rehearse_digest_recompute_is_quiet_about_the_scratch_promote(tmp_path, 
 
     cloud = tmp_path / "aws"
     (cloud / "envs" / "prod").mkdir(parents=True)
-    (cloud / "envs" / "prod" / "env.auto.tfvars").write_text("# prod\n")
+    (cloud / "envs" / "prod" / "env.auto.tfvars").write_text(_legacy("# prod\n"))
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
     makefile = tmp_path / "Makefile"
@@ -1209,7 +1214,7 @@ def test_rehearse_on_a_valid_committed_config_passes_the_check_and_goes_on(repo,
 
 def test_release_plan_check_runs_after_the_workspace_env_and_mode_guards(repo, tmp_path):
     # A legacy env is refused with release-plan's own message, before any check.
-    (_envs(repo) / "dev" / "env.auto.tfvars").write_text(DEV_ENV.replace("deterministic", "legacy"))
+    (_envs(repo) / "dev" / "env.auto.tfvars").write_text(_legacy(DEV_ENV.replace("deterministic", "legacy")))
     _commit(repo, "legacy")
 
     result, live = _make_gated(repo, tmp_path, "release-plan", "dev")

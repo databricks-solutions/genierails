@@ -516,7 +516,7 @@ def env_errors(env_dir: Path, cfg: dict) -> tuple[dict | None, list[str], list[s
     if not names:
         return library, [], []
     errors, warnings = [], []
-    if cfg.get("governance_mode") != "deterministic":
+    if cfg.get("governance_mode", "deterministic") != "deterministic":
         errors.append(f"envs/{Path(env_dir).name}/{CUSTOM_DIR}/ needs governance_mode = \"deterministic\"")
     never_raw = set(load_library().get("never_raw_classes") or ())
     mapped = dict(cfg.get("tag_treatments") or {}) if isinstance(cfg.get("tag_treatments"), dict) else {}

@@ -27,6 +27,11 @@ from scripts import release_gate as rg
 from tests import script_stubs
 from tests.test_release_gate import EMPTY_ABAC, PROD_ENV, Repo
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "shared" / "scripts" / "env_status.py"
 SECRET = "zz-client-secret-never-printed"
@@ -237,7 +242,7 @@ def test_after_setup(tmp_path, monkeypatch):
 def test_before_generate_next_names_data_classification_first(world, repo, mode):
     shutil.rmtree(repo.dev / "generated")
     if mode == "legacy":
-        (repo.dev / "env.auto.tfvars").write_text(LEGACY)
+        (repo.dev / "env.auto.tfvars").write_text(_legacy(LEGACY))
     repo.commit({})
     command, why = world.next("dev")
     assert command == "turn on Data Classification in Catalog Explorer, then make generate ENV=dev"
@@ -683,7 +688,7 @@ def test_stale_lock_is_reported_and_skipped(world, repo):
 
 def test_legacy_envs(world, repo):
     repo.commit({"aws/envs/dev/env.auto.tfvars": LEGACY,
-                 "aws/envs/prod/env.auto.tfvars": 'promote_from = "dev"\n'})
+                 "aws/envs/prod/env.auto.tfvars": 'governance_mode = "legacy"\npromote_from = "dev"\n'})
     assert world.next("dev") == ("make rehearse ENV=dev", "legacy envs keep no rehearse receipt, so status can't tell "
                                                           "whether this commit was rehearsed; once it passes, make "
                                                           "promote-to ENV=prod")

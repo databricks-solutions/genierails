@@ -45,6 +45,11 @@ from tests import test_deterministic_check_promote as base
 from tests.terraform_helpers import TIMEOUT, shared_copy, skip_if_providers_unavailable
 from tests.test_check_target import FAKE_TERRAFORM, GITIGNORE, _git
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 ROOT = base.ROOT
 SHARED = base.SHARED
 DERIVE_SPEC = importlib.util.spec_from_file_location(
@@ -119,7 +124,7 @@ def _agent_repo(tmp_path: Path, monkeypatch) -> Path:
     (base._envs(repo) / "account").mkdir()
     shutil.copy2(ROOT / "aws" / "Makefile", repo / "aws" / "Makefile")
     (repo / "shared").symlink_to(SHARED)
-    (dev / "env.auto.tfvars").write_text(DEV_ENV)
+    (dev / "env.auto.tfvars").write_text(_legacy(DEV_ENV))
     (dev / "agents" / "Payments.auto.tfvars").write_text(AGENT)
     (dev / "agents" / "Payments.space.json").write_text(json.dumps(PAYLOAD, indent=2) + "\n")
     (dev / "auth.auto.tfvars").write_text(base._auth(base.DEPLOYER))
@@ -149,7 +154,7 @@ def _record(env_dir: Path) -> None:
 def _first_promotion(repo: Path, tmp_path: Path) -> subprocess.CompletedProcess:
     prod = base._envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(PROD_ENV)
+    (prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV))
     (prod / "auth.auto.tfvars").write_text(base._auth(base.DEPLOYER, host=""))
     result = base._make(repo, tmp_path, "promote-to", "ENV=prod")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -170,7 +175,7 @@ def promoted(tmp_path, monkeypatch):
 def test_generate_and_the_acl_sidecar_read_agent_files(tmp_path):
     env = tmp_path / "envs" / "dev"
     (env / "agents").mkdir(parents=True)
-    (env / "env.auto.tfvars").write_text(DEV_ENV)
+    (env / "env.auto.tfvars").write_text(_legacy(DEV_ENV))
     (env / "agents" / "Payments.auto.tfvars").write_text(AGENT)
     (env / "agents" / "Payments.space.json").write_text(json.dumps(PAYLOAD))
     (env / "auth.auto.tfvars").write_text(base._auth(base.DEPLOYER))
@@ -329,7 +334,7 @@ def test_check_prod_passes_on_what_an_agent_file_promotion_writes(tmp_path, monk
     repo = _agent_repo(tmp_path, monkeypatch)
     prod = base._envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(PROD_ENV)
+    (prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV))
     (prod / "auth.auto.tfvars").write_text(base._auth(base.DEPLOYER, host=""))
     result = base._make(repo, tmp_path, "promote-to", "ENV=prod")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -350,7 +355,7 @@ def test_readme_agent_file_promotion_uses_committed_agent_tables_for_prod_derive
     repo = _agent_repo(tmp_path, monkeypatch)
     prod = base._envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(PROD_ENV + 'enable_classification = true\n')
+    (prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV + 'enable_classification = true\n'))
     (prod / "auth.auto.tfvars").write_text(base._auth(base.DEPLOYER))
     result = base._make(repo, tmp_path, "promote-to", "ENV=prod")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -516,7 +521,7 @@ def test_tag_treatments_refuse_what_would_mask_nothing_or_remap_the_library(mapp
 def _scaffold_env(tmp_path: Path, name: str, env_text: str, marker: str = "") -> Path:
     env = tmp_path / "envs" / name
     (env / "generated").mkdir(parents=True)
-    (env / "env.auto.tfvars").write_text(env_text)
+    (env / "env.auto.tfvars").write_text(_legacy(env_text))
     (env / "generated" / "abac.auto.tfvars").write_text(
         (f"# gr.classification_unmapped: {marker}|class.loyalty_id\n" if marker else "")
         + "tag_assignments = []\nfgac_policies = []\n")
@@ -683,7 +688,7 @@ table_readers = {{ "paycat.s.t" = {json.dumps(base.TIERS)} }}
 def _legacy_env(tmp_path: Path, text: str = LEGACY_DEV, name: str = "dev") -> Path:
     env = tmp_path / "envs" / name
     env.mkdir(parents=True)
-    (env / "env.auto.tfvars").write_text(text)
+    (env / "env.auto.tfvars").write_text(_legacy(text))
     return env
 
 
@@ -839,7 +844,7 @@ def test_make_split_agent_files_is_explicit_and_reports_the_move(tmp_path):
     cloud = tmp_path / "aws"
     env = cloud / "envs" / "dev"
     env.mkdir(parents=True)
-    (env / "env.auto.tfvars").write_text(LEGACY_DEV)
+    (env / "env.auto.tfvars").write_text(_legacy(LEGACY_DEV))
     shutil.copy2(ROOT / "aws" / "Makefile", cloud / "Makefile")
     (tmp_path / "shared").symlink_to(SHARED)
     bin_dir = tmp_path / "bin"
@@ -862,7 +867,7 @@ def _make_split(tmp_path: Path, text: str, *args: str, **environ: str) -> tuple:
     cloud = tmp_path / "aws"
     env = cloud / "envs" / "dev"
     env.mkdir(parents=True)
-    (env / "env.auto.tfvars").write_text(text)
+    (env / "env.auto.tfvars").write_text(_legacy(text))
     shutil.copy2(ROOT / "aws" / "Makefile", cloud / "Makefile")
     (tmp_path / "shared").symlink_to(SHARED)
     bin_dir = tmp_path / "bin"
@@ -903,7 +908,7 @@ def test_make_split_agent_files_refuses_ci_without_writing(tmp_path):
     cloud = tmp_path / "aws"
     env = cloud / "envs" / "dev"
     env.mkdir(parents=True)
-    (env / "env.auto.tfvars").write_text(LEGACY_DEV)
+    (env / "env.auto.tfvars").write_text(_legacy(LEGACY_DEV))
     shutil.copy2(ROOT / "aws" / "Makefile", cloud / "Makefile")
     (tmp_path / "shared").symlink_to(SHARED)
     before = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
@@ -953,7 +958,7 @@ def _console(shared: Path, env: Path, layer: str, expr: str) -> object:
 def _console_env(tmp_path: Path, text: str) -> Path:
     env = tmp_path / "envs" / "dev"
     (env / "data_access").mkdir(parents=True)
-    (env / "env.auto.tfvars").write_text(text)
+    (env / "env.auto.tfvars").write_text(_legacy(text))
     auth = ('databricks_account_id = "a"\ndatabricks_client_id = "sp"\ndatabricks_client_secret = "s"\n'
             'databricks_workspace_id = "1"\ndatabricks_workspace_host = "https://example.invalid"\n')
     (env / "auth.auto.tfvars").write_text(auth)
@@ -1080,7 +1085,7 @@ def _legacy_promotion(tmp_path: Path, shared: Path, makefile: Path) -> dict[str,
     (base._envs(repo) / "account").mkdir()
     shutil.copy2(makefile, repo / "aws" / "Makefile")
     (repo / "shared").symlink_to(shared)
-    (dev / "env.auto.tfvars").write_text(base.DEV_ENV)
+    (dev / "env.auto.tfvars").write_text(_legacy(base.DEV_ENV))
     (dev / "auth.auto.tfvars").write_text(base._auth(base.DEPLOYER))
     (base._envs(repo) / "account" / "abac.auto.tfvars").write_text(base.LEGACY_ACCOUNT)
     base._write_generated(dev)
@@ -1095,7 +1100,7 @@ def _legacy_promotion(tmp_path: Path, shared: Path, makefile: Path) -> dict[str,
     assert result.returncode == 0, result.stdout + result.stderr
     prod = base._envs(repo) / "prod"
     prod.mkdir()
-    (prod / "env.auto.tfvars").write_text(base.PROD_ENV)
+    (prod / "env.auto.tfvars").write_text(_legacy(base.PROD_ENV))
     (prod / "auth.auto.tfvars").write_text(base._auth(base.DEPLOYER, host=""))
     result = base._make(repo, tmp_path, "promote-to", "ENV=prod")
     assert result.returncode == 0, result.stdout + result.stderr

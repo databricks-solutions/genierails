@@ -57,7 +57,7 @@ AUTH = (
     'databricks_workspace_host = "https://example.invalid"\n'
     f'databricks_client_id = "{DEPLOYER}"\ndatabricks_client_secret = "secret"\n'
 )
-LEGACY_ENV = f'genie_spaces = [{{ genie_space_id = "{SPACE_ID}" }}]\n'
+LEGACY_ENV = 'governance_mode = "legacy"\n' + f'genie_spaces = [{{ genie_space_id = "{SPACE_ID}" }}]\n'
 DETERMINISTIC_ENV = f'''governance_mode = "deterministic"
 deployer_principal_id = "{DEPLOYER}"
 enable_classification = true

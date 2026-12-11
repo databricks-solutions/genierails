@@ -27,7 +27,7 @@ from tests.test_release_gate import (DEV_ENV, EMPTY_ABAC, PROD_ENV, Repo, SHAPE_
                                      SHAPE_TABLES, SHAPE_TIERS, _shape_generated_groups, _write_shape)
 
 ROOT = Path(__file__).resolve().parents[2]
-LEGACY_ENV = 'promote_from = "dev"\n'
+LEGACY_ENV = 'governance_mode = "legacy"\npromote_from = "dev"\n'
 
 MAKE_STUB = r'''#!{python}
 """Recursive make: records its arguments; _release-plan-roots saves fake plans."""
@@ -144,6 +144,11 @@ Path({capture!r}).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n"
 rg.print_reports(report)
 raise SystemExit(0 if report["ok"] else 1)
 '''
+
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
 
 
 class Make:
@@ -381,7 +386,7 @@ def test_release_hands_a_deterministic_env_to_the_manifest_release(make, repo):
 
 
 def test_legacy_release_is_unchanged(make, repo):
-    (repo.prod / "env.auto.tfvars").write_text(LEGACY_ENV)
+    (repo.prod / "env.auto.tfvars").write_text(_legacy(LEGACY_ENV))
     result = make("release", "prod")
     assert result.returncode == 0, result.stdout + result.stderr
     names = make.names()
@@ -395,7 +400,7 @@ def test_legacy_release_is_unchanged(make, repo):
 # -- release-plan -----------------------------------------------------------------------
 
 def test_release_plan_refuses_a_legacy_env(make, repo):
-    (repo.prod / "env.auto.tfvars").write_text(LEGACY_ENV)
+    (repo.prod / "env.auto.tfvars").write_text(_legacy(LEGACY_ENV))
     result = make("release-plan", "prod")
     assert result.returncode != 0 and "not in deterministic governance mode" in result.stderr
     assert make.calls() == []
@@ -410,7 +415,7 @@ def test_release_plan_refuses_an_unrehearsed_commit_before_locking_or_running_an
 
 def test_release_plan_refuses_a_dirty_checkout(make, repo):
     assert make("rehearse", "dev").returncode == 0
-    (repo.prod / "env.auto.tfvars").write_text(PROD_ENV + "# local edit\n")
+    (repo.prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV + "# local edit\n"))
     make.reset()
     result = make("release-plan", "prod")
     assert result.returncode != 0 and "checkout is not clean" in result.stderr and make.calls() == []
@@ -789,7 +794,7 @@ def test_apply_account_keeps_saved_plan_when_receipt_write_fails(tmp_path, repo)
 
 
 def test_account_plan_refuses_dirty_checkout_before_planning(make, repo):
-    (repo.cloud / "envs" / "account" / "env.auto.tfvars").write_text("manage_groups = false\n# local\n")
+    (repo.cloud / "envs" / "account" / "env.auto.tfvars").write_text(_legacy("manage_groups = false\n# local\n"))
     result = make("account-plan", "account")
     assert result.returncode != 0 and "checkout is not clean" in result.stderr
     assert not [c for c in make.calls() if c[0] == "runner"]
@@ -994,7 +999,7 @@ def test_apply_account_refuses_a_stale_or_tampered_manifest_and_applies_nothing(
         for args in (("add", "-A"), ("commit", "-q", "-m", "newer"), ("push", "-q", "origin", "main")):
             subprocess.run(["git", "-C", str(other), *args], check=True, env=os.environ | repo.env)
     elif drift == "dirty":
-        (repo.cloud / "envs" / "account" / "env.auto.tfvars").write_text("manage_groups = false\n# local\n")
+        (repo.cloud / "envs" / "account" / "env.auto.tfvars").write_text(_legacy("manage_groups = false\n# local\n"))
     elif drift == "serial":
         state = rg.root_state_paths(repo.cloud / "envs" / "account")["account"]
         state.parent.mkdir(parents=True, exist_ok=True)
@@ -1200,7 +1205,7 @@ def _fake_uc(tmp_path: Path, table: str) -> dict[str, str]:
 def test_plan_between_release_plan_and_release_does_not_stale_the_manifest(tmp_path, repo):
     """S9. The plan really re-derives prod from live tags and re-splits it; only the overlay may change."""
     table = uc.PROD_TABLE
-    (repo.prod / "env.auto.tfvars").write_text(PROD_ENV + f'uc_tables = ["{table}"]\nsql_warehouse_id = "wh"\n')
+    (repo.prod / "env.auto.tfvars").write_text(_legacy(PROD_ENV + f'uc_tables = ["{table}"]\nsql_warehouse_id = "wh"\n'))
     (repo.prod / "generated" / "abac.auto.tfvars").write_text(
         'groups = { analysts = { description = "A" }, viewers = { description = "V" } }\n' + EMPTY_ABAC)
     sticky_governance.save_governed_tables(repo.prod, [table])  # what promote-to records
@@ -1612,14 +1617,14 @@ def test_maintain_runs_only_from_the_released_commit(make, repo):
 
 
 def test_legacy_maintain_is_unchanged(make, repo):
-    (repo.prod / "env.auto.tfvars").write_text(LEGACY_ENV)
+    (repo.prod / "env.auto.tfvars").write_text(_legacy(LEGACY_ENV))
     result = make("maintain", "prod")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "apply-governance" in make.names()
 
 
 def test_maintain_verify_key_failure_stops_before_mask_proof_and_apply(make, repo):
-    (repo.prod / "env.auto.tfvars").write_text(LEGACY_ENV)
+    (repo.prod / "env.auto.tfvars").write_text(_legacy(LEGACY_ENV))
     proof = make._recorder("proof")
     result = make(
         "maintain",
@@ -1680,7 +1685,7 @@ def test_a_failed_rehearse_step_writes_a_failed_receipt(tmp_path, repo):
 
 
 def test_legacy_rehearse_writes_no_receipt(make, repo):
-    (repo.dev / "env.auto.tfvars").write_text('genie_space_id = "x"\n')
+    (repo.dev / "env.auto.tfvars").write_text(_legacy('genie_space_id = "x"\n'))
     result = make("rehearse", "dev")
     assert result.returncode == 0, result.stdout + result.stderr
     assert not rg.rehearse_receipts(repo.cloud, "dev")
@@ -1703,7 +1708,7 @@ config.write_text(config.read_text() + "# derived from live tags\n")
 @pytest.mark.parametrize("mode", ["deterministic", "legacy"])
 def test_derive_assignments_writes_the_overlay_in_deterministic_envs_only(tmp_path, repo, mode):
     if mode == "legacy":
-        (repo.dev / "env.auto.tfvars").write_text('genie_space_id = "x"\n')
+        (repo.dev / "env.auto.tfvars").write_text(_legacy('genie_space_id = "x"\n'))
         repo.commit({})
     log = tmp_path / "derive.log"
     derive = tmp_path / "derive.py"
@@ -1976,7 +1981,7 @@ def test_a_failing_check_refuses_release_plan_before_reuse_the_lock_and_any_live
 def test_a_dirty_checkout_refuses_rehearse_before_the_check_the_lock_and_any_live_call(make, repo, dirt):
     stubs = _cases_stub(make)
     if dirt == "envs":
-        (repo.dev / "env.auto.tfvars").write_text(DEV_ENV + "# uncommitted\n")
+        (repo.dev / "env.auto.tfvars").write_text(_legacy(DEV_ENV + "# uncommitted\n"))
     else:
         (repo.root / "shared" / "scripts" / "code.py").write_text("x = 3\n")
     result = make("rehearse", "dev", stubs=stubs)
@@ -1997,9 +2002,9 @@ def test_ignored_files_never_make_rehearse_refuse_as_dirty(make, repo):
 
 
 def test_legacy_rehearse_and_a_refused_release_plan_run_no_check(make, repo):
-    (repo.dev / "env.auto.tfvars").write_text('genie_space_id = "x"\n')
+    (repo.dev / "env.auto.tfvars").write_text(_legacy('genie_space_id = "x"\n'))
     assert make("rehearse", "dev").returncode == 0
-    (repo.prod / "env.auto.tfvars").write_text(LEGACY_ENV)
+    (repo.prod / "env.auto.tfvars").write_text(_legacy(LEGACY_ENV))
     assert make("release-plan", "prod").returncode != 0
     assert "check" not in [c[0] for c in make.all_calls()]
 
@@ -2013,7 +2018,7 @@ def test_a_failed_verify_key_stops_before_the_mask_proof_and_applies_nothing(mak
     if target == "_release-manifest":
         _planned(make)
     elif target == "legacy-release":
-        (repo.prod / "env.auto.tfvars").write_text(LEGACY_ENV)
+        (repo.prod / "env.auto.tfvars").write_text(_legacy(LEGACY_ENV))
     result = make("release" if target == "legacy-release" else target, "prod", stubs=stubs)
     assert result.returncode != 0, result.stdout + result.stderr
     names = make.names()
@@ -2026,7 +2031,7 @@ def test_a_failed_verify_key_stops_before_the_mask_proof_and_applies_nothing(mak
 @pytest.mark.parametrize("mode", ["legacy", "deterministic"])
 def test_maintain_stops_when_the_verify_config_path_cannot_be_resolved(make, repo, mode):
     if mode == "legacy":
-        (repo.prod / "env.auto.tfvars").write_text(LEGACY_ENV)
+        (repo.prod / "env.auto.tfvars").write_text(_legacy(LEGACY_ENV))
     else:
         assert make("_release-manifest", "prod", f"MANIFEST={_planned(make)}").returncode == 0
         make.reset()

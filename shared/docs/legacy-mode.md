@@ -7,11 +7,35 @@ to migrate from. New envs and every playbook use deterministic governance.
 ## Is my env legacy?
 
 ```bash
-grep governance_mode envs/dev/env.auto.tfvars   # no line, or "legacy": legacy
+grep governance_mode envs/dev/env.auto.tfvars   # "legacy": legacy; no line or "deterministic": deterministic
 ```
 
-An env without `governance_mode = "deterministic"` is legacy. Nothing changes
-for it until you opt in: its plans show no change.
+Only an env with `governance_mode = "legacy"` is legacy. Deterministic is the
+default: an env with no `governance_mode` line is deterministic. Legacy is
+deprecated: the layer runner (`scripts/terraform_layer.sh`) prints a deprecation warning on every plan and apply of a
+legacy env's data_access and workspace layers, and legacy mode will be removed
+in a future release.
+
+<a id="upgrading-a-legacy-env"></a>
+## Upgrading a legacy env
+
+> **Breaking change.** Before this release an env with no `governance_mode`
+> line was legacy; now it is deterministic. Before you upgrade GenieRails,
+> add `governance_mode = "legacy"` to the `env.auto.tfvars` of every env you
+> deployed in legacy mode (any env without `governance_mode = "deterministic"`)
+> and commit that change:
+>
+> ```bash
+> grep -L governance_mode envs/*/env.auto.tfvars   # envs with no line: legacy until now
+> # add to each workspace env it lists (envs/account has no governance mode):
+> governance_mode = "legacy"
+> ```
+>
+> Upgrading without that line moves the env to deterministic semantics without
+> a migration: plans would revoke `SELECT` and `CAN_RUN` that only legacy
+> granted, and `make` refuses commands deterministic envs don't support. With
+> the line set, nothing changes for the env: its plans show no change beyond
+> the deprecation warning. Then migrate when ready (below).
 
 ## Migrate
 

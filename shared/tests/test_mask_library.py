@@ -43,7 +43,8 @@ def test_library_uses_the_shared_treatment_vocabulary_directly():
 
 
 def _config_errors(**overrides):
-    return validate_config({"access_tier_groups": ["t1", "t2", "t3"], **overrides})
+    # No governance_mode was legacy before deterministic became the default.
+    return validate_config({"governance_mode": "legacy", "access_tier_groups": ["t1", "t2", "t3"], **overrides})
 
 
 @pytest.mark.parametrize("treatment", ["identifier", "age", "credit_score", "ip_address", "mac_address", "url", "location"])

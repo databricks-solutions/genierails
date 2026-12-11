@@ -18,6 +18,14 @@ def _clean_env():
     }
 
 
+def _legacy_env_dir(tmp_path):
+    """The legacy rehearse sequence: an env with no governance_mode is deterministic."""
+    env_dir = tmp_path / "envs" / "dev"
+    env_dir.mkdir(parents=True)
+    (env_dir / "env.auto.tfvars").write_text('governance_mode = "legacy"\n')
+    return env_dir
+
+
 def _recording_stub(tmp_path):
     log = tmp_path / "recursive-make.log"
     stub = tmp_path / "record-successful-make"
@@ -51,7 +59,7 @@ def test_rehearse_stops_after_first_failing_stage(tmp_path):
         [
             "make",
             "rehearse",
-            "ENV=dev",
+            "ENV=dev", f"ENV_DIR={_legacy_env_dir(tmp_path)}",
             "VERIFY_KEY_COLUMN=customer_id",
             f"MAKE={stub}",
         ],
@@ -89,7 +97,7 @@ def test_rehearse_with_key_derives_validates_gates_applies_and_verifies(tmp_path
         [
             "make",
             "rehearse",
-            "ENV=dev",
+            "ENV=dev", f"ENV_DIR={_legacy_env_dir(tmp_path)}",
             "VERIFY_KEY_COLUMN=  customer_id  ",
             f"MAKE={stub}",
         ],
@@ -120,7 +128,7 @@ def test_rehearse_with_key_derives_validates_gates_applies_and_verifies(tmp_path
 def test_rehearse_without_key_runs_key_independent_live_verification(tmp_path):
     stub, log = _recording_stub(tmp_path)
     result = subprocess.run(
-        ["make", "rehearse", "ENV=dev", f"MAKE={stub}"],
+        ["make", "rehearse", "ENV=dev", f"ENV_DIR={_legacy_env_dir(tmp_path)}", f"MAKE={stub}"],
         cwd=CLOUD_ROOT,
         text=True,
         capture_output=True,

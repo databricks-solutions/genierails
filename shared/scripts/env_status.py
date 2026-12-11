@@ -143,7 +143,7 @@ def _config(env_dir: Path) -> dict:
         cfg = rg._load_hcl(path)
     except Exception:  # never the parser's text
         return {"exists": True, "parses": False}
-    det = cfg.get("governance_mode", "legacy") == "deterministic"
+    det = cfg.get("governance_mode", "deterministic") == "deterministic"
     role = rg.env_role(env_dir)
     source = str(cfg.get("promote_from") or ("dev" if env_dir.name == "prod" else ""))
     return {"exists": True, "parses": True, "cfg": cfg, "governance_mode": "deterministic" if det else "legacy",
@@ -161,7 +161,7 @@ def _placeholders(env_dir: Path, cfg: dict, role: str) -> list[str]:
             "<" in str(k) or "<" in str(v) for k, v in catalog_map.items()):
         errors.append(f"replace the catalog_map placeholders in {_rel_env(env_dir)}/env.auto.tfvars "
                       "with each source catalog and its catalog in this env")
-    if cfg.get("governance_mode") == "deterministic":
+    if cfg.get("governance_mode", "deterministic") == "deterministic":
         from deployer_identity import validation_errors
 
         errors += [e for e in validation_errors(cfg) if "placeholder" not in e]

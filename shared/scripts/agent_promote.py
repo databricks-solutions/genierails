@@ -112,7 +112,7 @@ def group_mapper(source_dir: Path, dest_dir: Path):
     deterministic target's group_map renames them; the source's
     raw_exempt_principals are never mapped; a legacy target maps nothing."""
     dest = agent_files._load_hcl(dest_dir / "env.auto.tfvars")
-    if dest.get("governance_mode") != "deterministic":
+    if dest.get("governance_mode", "deterministic") != "deterministic":
         return lambda groups: list(groups or [])
     group_map = _group_mapping(dest)
     exempt = [str(p).strip() for p in agent_files._load_hcl(source_dir / "env.auto.tfvars").get(

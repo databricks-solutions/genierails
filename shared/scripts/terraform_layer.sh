@@ -57,6 +57,16 @@ STATE_ENV_DIR="$ENV_DIR"
 if [ "$LAYER" = "data_access" ] && [ "$(dirname "$ENV_DIR")" != "$ENVS_DIR" ]; then
   STATE_ENV_DIR="$(dirname "$ENV_DIR")"
 fi
+# Legacy governance is deprecated (a migration source only; deterministic is
+# the default). Warn on every plan or apply of a legacy env; never refuse.
+case "$LAYER:$COMMAND" in
+  data_access:plan|data_access:apply|data_access:apply-plan|workspace:plan|workspace:apply|workspace:apply-plan)
+    if [ -f "$STATE_ENV_DIR/env.auto.tfvars" ] \
+      && grep -qE '^[[:space:]]*governance_mode[[:space:]]*=[[:space:]]*"legacy"' "$STATE_ENV_DIR/env.auto.tfvars"; then
+      echo "WARNING: governance_mode = \"legacy\" ($ENV_NAME) is deprecated and kept only as a migration source; it will be removed in a future release. Migrate: make migrate-plan ENV=$ENV_NAME, then shared/docs/legacy-migration.md." >&2
+    fi
+    ;;
+esac
 # A workspace env whose catalog_map maps a catalog to itself (finding S2) can't
 # adopt (import/apply) or destroy policies by name, even run by hand: they may
 # be the source env's. Only its own allow_identity_catalog_map = true lets it

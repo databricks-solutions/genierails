@@ -30,6 +30,11 @@ from tests.test_release_gate import EMPTY_ABAC
 from tests.test_env_status import World
 from tests.test_release_gate_make import Make, _account_planned, repo  # noqa: F401 (fixtures)
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 QUESTION = "Approve and apply this account manifest? [y/N] "
 PROBE = ["runner", "account", "account", "plan", "-input=false", "-detailed-exitcode"]
 NOT_APPLIED = "rehearse: not applied. The account manifest "
@@ -608,7 +613,7 @@ def test_ci_on_a_terminal_still_refuses_a_non_empty_account_plan_with_todays_mes
 
 
 def test_a_legacy_env_never_probes_or_asks(amake, repo):
-    (repo.dev / "env.auto.tfvars").write_text('genie_space_id = "x"\n')
+    (repo.dev / "env.auto.tfvars").write_text(_legacy('genie_space_id = "x"\n'))
     rc, shown = pty_make(amake, "rehearse", "dev", answer="y")
     assert rc == 0, shown
     assert "[y/N]" not in shown

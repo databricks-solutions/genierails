@@ -170,7 +170,7 @@ def _load_hcl(path: Path) -> dict:
 
 
 def deterministic(env_dir: Path) -> bool:
-    return _load_hcl(Path(env_dir) / "env.auto.tfvars").get("governance_mode", "legacy") == "deterministic"
+    return _load_hcl(Path(env_dir) / "env.auto.tfvars").get("governance_mode", "deterministic") == "deterministic"
 
 
 def any_deterministic_env(account_env_dir: Path) -> bool:
@@ -184,7 +184,7 @@ def any_deterministic_env(account_env_dir: Path) -> bool:
             config = _load_hcl(path)
         except Exception as exc:
             raise Refused(f"cannot determine whether deterministic governance is in use: {path} is invalid: {exc}") from exc
-        if config.get("governance_mode", "legacy") == "deterministic":
+        if config.get("governance_mode", "deterministic") == "deterministic":
             return True
     return False
 
@@ -3190,6 +3190,10 @@ def generate_guard(env_dir: Path, env: str, default_env: str | None = None) -> N
             path.read_bytes()
     except OSError as exc:
         raise Refused(f"make generate ENV={env} refused: can't read {path} ({exc.strerror or exc})") from exc
+    if not path.exists():
+        # No env file, so no role to read (an unset governance_mode means deterministic,
+        # but a missing file isn't a deterministic promoted env): generate runs as before.
+        return
     try:
         if not _generate_refused(env_dir):
             return

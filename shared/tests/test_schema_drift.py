@@ -30,6 +30,11 @@ from scripts.audit_schema_drift import (
 import scripts.audit_schema_drift as audit_mod
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 def _clean_subprocess_env(home: Path) -> dict[str, str]:
     return {
         "HOME": str(home),
@@ -71,7 +76,7 @@ def test_unparseable_existing_tfvars_exits_2_in_subprocess(tmp_path, relative_pa
     if hcl2_probe.returncode != 0:
         pytest.skip("python-hcl2 is not importable in the audit subprocess environment")
     (tmp_path / "env.auto.tfvars").write_text(
-        'uc_tables = ["prod.finance.customers"]\nsql_warehouse_id = "warehouse"\n'
+        _legacy('uc_tables = ["prod.finance.customers"]\nsql_warehouse_id = "warehouse"\n')
     )
     target = tmp_path / relative_path
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -148,18 +153,18 @@ class TestForwardDrift:
 
 class TestExtractManagedTables:
     def test_top_level_uc_tables(self, tmp_path):
-        (tmp_path / "env.auto.tfvars").write_text("""\
+        (tmp_path / "env.auto.tfvars").write_text(_legacy("""\
 uc_tables = [
   "cat1.schema1.table1",
   "cat2.schema2.table2",
 ]
 sql_warehouse_id = ""
-""")
+"""))
         tables = extract_managed_tables(tmp_path)
         assert tables == ["cat1.schema1.table1", "cat2.schema2.table2"]
 
     def test_genie_spaces_uc_tables(self, tmp_path):
-        (tmp_path / "env.auto.tfvars").write_text("""\
+        (tmp_path / "env.auto.tfvars").write_text(_legacy("""\
 genie_spaces = [
   {
     name = "Space A"
@@ -176,7 +181,7 @@ genie_spaces = [
   },
 ]
 sql_warehouse_id = ""
-""")
+"""))
         tables = extract_managed_tables(tmp_path)
         assert tables == [
             "cat1.schema1.table1",
@@ -185,7 +190,7 @@ sql_warehouse_id = ""
         ]
 
     def test_both_shapes_union(self, tmp_path):
-        (tmp_path / "env.auto.tfvars").write_text("""\
+        (tmp_path / "env.auto.tfvars").write_text(_legacy("""\
 uc_tables = [
   "cat1.schema1.shared_table",
 ]
@@ -198,13 +203,13 @@ genie_spaces = [
   },
 ]
 sql_warehouse_id = ""
-""")
+"""))
         tables = extract_managed_tables(tmp_path)
         assert "cat1.schema1.shared_table" in tables
         assert "cat2.schema2.space_table" in tables
 
     def test_deduplication(self, tmp_path):
-        (tmp_path / "env.auto.tfvars").write_text("""\
+        (tmp_path / "env.auto.tfvars").write_text(_legacy("""\
 uc_tables = [
   "cat1.schema1.table1",
 ]
@@ -217,7 +222,7 @@ genie_spaces = [
   },
 ]
 sql_warehouse_id = ""
-""")
+"""))
         tables = extract_managed_tables(tmp_path)
         assert tables.count("cat1.schema1.table1") == 1
 
@@ -226,7 +231,7 @@ sql_warehouse_id = ""
         assert tables == []
 
     def test_discovered_only(self, tmp_path):
-        (tmp_path / "env.auto.tfvars").write_text("genie_spaces = []\n")
+        (tmp_path / "env.auto.tfvars").write_text(_legacy("genie_spaces = []\n"))
         (tmp_path / "data_access").mkdir()
         (tmp_path / "data_access/discovered_uc_tables.auto.tfvars").write_text(
             'discovered_uc_tables = ["cat.discovered.table"]\n'
@@ -236,7 +241,7 @@ sql_warehouse_id = ""
     def test_malformed_discovered_file_reports_actionable_error(
         self, tmp_path, monkeypatch, capsys
     ):
-        (tmp_path / "env.auto.tfvars").write_text("uc_tables = []\n")
+        (tmp_path / "env.auto.tfvars").write_text(_legacy("uc_tables = []\n"))
         (tmp_path / "data_access").mkdir()
         (tmp_path / "data_access/discovered_uc_tables.auto.tfvars").write_text(
             'discovered_uc_tables = ["cat.bad.table"\n'
@@ -878,10 +883,10 @@ class TestMainRulebookExit:
         env_dir = tmp_path / "dev"
         da_dir = env_dir / "data_access"
         da_dir.mkdir(parents=True)
-        (env_dir / "env.auto.tfvars").write_text("""\
+        (env_dir / "env.auto.tfvars").write_text(_legacy("""\
 uc_tables = ["prod_cat.finance.customers"]
 sql_warehouse_id = "wh-123"
-""")
+"""))
         (da_dir / "abac.auto.tfvars").write_text("""\
 tag_policies = [
   { key = "pii_level", values = ["masked_ssn"], description = "" },

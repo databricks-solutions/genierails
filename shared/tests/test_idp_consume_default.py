@@ -231,7 +231,7 @@ class TestBuildPromptGrouping:
 # ---------------------------------------------------------------------------
 def _patch_common(monkeypatch, *, account_groups=None):
     """Stub out the heavy deps so main() runs offline up to build_prompt."""
-    monkeypatch.setattr(generate_abac, "load_auth_config", lambda *a, **k: {})
+    monkeypatch.setattr(generate_abac, "load_auth_config", lambda *a, **k: {"governance_mode": "legacy"})
     monkeypatch.setattr(
         generate_abac, "fetch_tables_from_databricks",
         lambda *a, **k: (DDL, [("cat", "sch")]),

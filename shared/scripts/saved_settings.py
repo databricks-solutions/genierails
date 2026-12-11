@@ -514,8 +514,8 @@ def resolve_promote(env: str, env_dir: Path, envs_dir: Path, source: str, catalo
     if source in RESERVED_ENVS:
         raise ValueError(f"FROM must be a workspace env, not {source}")
     source_dir = source_env_dir(envs_dir, source)
-    source_mode = _load(source_dir / "env.auto.tfvars").get("governance_mode", "legacy")
-    destination_mode = saved.get("governance_mode", "legacy")
+    source_mode = _load(source_dir / "env.auto.tfvars").get("governance_mode", "deterministic")
+    destination_mode = saved.get("governance_mode", "deterministic")
     if source_mode != "deterministic" and destination_mode == "deterministic":
         raise ValueError(
             f"cannot promote legacy envs/{source} into deterministic envs/{env}; "

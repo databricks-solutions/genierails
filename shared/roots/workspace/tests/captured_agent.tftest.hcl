@@ -10,6 +10,8 @@ mock_provider "databricks" {
 mock_provider "null" {}
 
 variables {
+  # No governance_mode was legacy before deterministic became the default.
+  governance_mode           = "legacy"
   env_dir                   = "tests/.tmp/captured-agent"
   databricks_account_id     = "account"
   databricks_client_id      = "service-principal"

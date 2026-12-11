@@ -14,13 +14,18 @@ from deterministic_governance import (
 
 
 def errors(**overrides):
-    cfg = {"access_tier_groups": ["raw", "partial", "full"]}
+    # No governance_mode was legacy before deterministic became the default.
+    cfg = {"governance_mode": "legacy", "access_tier_groups": ["raw", "partial", "full"]}
     cfg.update(overrides)
     return validate_config(cfg)
 
 
 def test_empty_legacy_config_is_valid():
-    assert validate_config({}) == []
+    assert validate_config({"governance_mode": "legacy"}) == []
+
+
+def test_empty_config_is_deterministic_by_default():
+    assert any("deployer_principal_id is required in deterministic mode" in e for e in validate_config({}))
 
 
 def test_raw_exempt_identities_must_be_verifiable_groups():
@@ -193,7 +198,7 @@ def test_missing_acl_is_feature_gated_and_explicit_empty_is_allowed():
 
 
 def test_acknowledgement_environment_variable_formats():
-    cfg = {"access_tier_groups": ["raw"]}
+    cfg = {"governance_mode": "legacy", "access_tier_groups": ["raw"]}
     assert validate_config(cfg, ack_unclassified="cat.sch.tbl.col") == []
     assert validate_config(cfg, ack_unclassified="cat.sch.tbl.a,cat.sch.tbl.b") == []
     assert validate_config(cfg, ack_unclassified="cat.sch.tbl")

@@ -356,7 +356,7 @@ class _CaptureGenerateEnv:
         self.env = tmp_path / "envs" / "dev"
         (self.env / "data_access").mkdir(parents=True)
         (self.env / "agents").mkdir()
-        (self.env / "env.auto.tfvars").write_text("" if legacy else ENV.split("genie_spaces", 1)[0])
+        (self.env / "env.auto.tfvars").write_text('governance_mode = "legacy"\n' if legacy else ENV.split("genie_spaces", 1)[0])
         (self.env / "auth.auto.tfvars").write_text(golden.AUTH)
         golden._offline(monkeypatch, self.env)
         self.calls = []
@@ -908,7 +908,7 @@ def test_genie_mode_imports_genie_config_only(env_dir, monkeypatch):
 
 
 def test_legacy_generate_still_calls_the_model(env_dir, monkeypatch):
-    (env_dir / "env.auto.tfvars").write_text(ENV.replace('governance_mode = "deterministic"\n', ""))
+    (env_dir / "env.auto.tfvars").write_text(ENV.replace('governance_mode = "deterministic"\n', 'governance_mode = "legacy"\n'))
     calls = []
 
     def model(*_a, **_k):
@@ -1155,7 +1155,7 @@ def test_delta_refuses_before_any_sdk_model_or_write(env_dir, monkeypatch, capfd
 
 
 def test_legacy_delta_still_dispatches(env_dir, monkeypatch):
-    (env_dir / "env.auto.tfvars").write_text(ENV.replace('governance_mode = "deterministic"\n', ""))
+    (env_dir / "env.auto.tfvars").write_text(ENV.replace('governance_mode = "deterministic"\n', 'governance_mode = "legacy"\n'))
     calls = []
     monkeypatch.setattr(generate_abac, "_run_delta_mode", lambda auth_file: calls.append(auth_file))
     _generate(env_dir, monkeypatch, "--delta")

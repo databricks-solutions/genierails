@@ -144,7 +144,7 @@ def test_every_staged_controller_apply_and_plan_gets_the_verify_spec():
 
 
 def test_legacy_data_access_apply_is_unchanged(tmp_path):
-    for mode in ("legacy", ""):
+    for mode in ("legacy",):  # only an explicit legacy line: no line is deterministic
         result, calls, _ = _apply_layer(tmp_path / (mode or "unset"), mode)
         assert result.returncode == 0, result.stdout + result.stderr
         assert not [c for c in calls if c[0] == "staged"]

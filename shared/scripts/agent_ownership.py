@@ -367,7 +367,7 @@ def _gate():
 
 def deterministic(env_dir: Path) -> bool:
     cfg = agent_files._load_hcl(Path(env_dir) / "env.auto.tfvars")
-    return cfg.get("governance_mode", "legacy") == "deterministic"
+    return cfg.get("governance_mode", "deterministic") == "deterministic"
 
 
 def legacy_receipt_path(env_dir: Path, env: str) -> Path:
@@ -1158,7 +1158,7 @@ def configured_keys(env_dir: Path) -> set[str]:
 
 def guard_removals(env_dir: Path) -> None:
     cfg = agent_files._load_hcl(env_dir / "env.auto.tfvars")
-    if cfg.get("governance_mode", "legacy") != "deterministic" and not agent_files.names(env_dir):
+    if cfg.get("governance_mode", "deterministic") != "deterministic" and not agent_files.names(env_dir):
         return  # legacy envs keep their remove-means-destroy behaviour
     held = agent_files.state_keys(env_dir)
     configured = configured_keys(env_dir)

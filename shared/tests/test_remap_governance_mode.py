@@ -15,6 +15,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import saved_settings  # noqa: E402
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "remap_env_config.py"
 PROD_SP = "5a7e0000-0000-0000-0000-00000000beef"
 # A deterministic env commits its own deployer SP (deployer_identity.py).
@@ -51,7 +56,7 @@ def test_promote_to_refuses_legacy_source_for_deterministic_destination(tmp_path
     source, dest = envs / "dev", envs / "prod"
     source.mkdir(parents=True)
     dest.mkdir()
-    source.joinpath("env.auto.tfvars").write_text('uc_tables = ["dev_catalog.s.t"]\n')
+    source.joinpath("env.auto.tfvars").write_text('governance_mode = "legacy"\nuc_tables = ["dev_catalog.s.t"]\n')
     dest.joinpath("env.auto.tfvars").write_text(
         DETERMINISTIC_PROD + 'promote_from = "dev"\ncatalog_map = { "dev_catalog" = "prod_catalog" }\n')
     with pytest.raises(ValueError, match="legacy.*deterministic.*legacy-migration.md"):
@@ -101,13 +106,26 @@ def test_promote_into_an_explicitly_legacy_prod_leaves_it_legacy(tmp_path, sourc
     assert cfg["governance_mode"] == "legacy"
 
 
-@pytest.mark.parametrize("dest_text", ["sql_warehouse_id = \"w\"\n", None])
-def test_promote_into_a_prod_without_a_mode_never_copies_the_source_mode(tmp_path, dest_text):
-    # No line means legacy; a deterministic dev must not switch prod over.
-    cfg, out = _promote(tmp_path, "deterministic", dest_text)
+@pytest.mark.parametrize("source_mode", ["deterministic", "legacy"])
+def test_promote_into_a_prod_without_a_mode_never_copies_the_source_mode(tmp_path, source_mode):
+    # No line means deterministic (the default); promotion never writes the source's line.
+    cfg, out = _promote(tmp_path, source_mode, f'deployer_principal_id = "{PROD_SP}"\nsql_warehouse_id = "w"\n')
 
     assert "governance_mode" not in cfg
     assert "governance_mode" not in out
+
+
+def test_promote_into_a_prod_without_an_env_file_is_deterministic(tmp_path):
+    # A new destination is deterministic by default, so it needs its own deployer first.
+    source = tmp_path / "envs" / "dev"
+    dest = tmp_path / "envs" / "prod"
+    source.mkdir(parents=True)
+    (source / "env.auto.tfvars").write_text('genie_spaces = []\nuc_tables = ["dev_catalog.s.t"]\n')
+    result = subprocess.run([sys.executable, str(SCRIPT), str(source), str(dest), "dev_catalog=prod_catalog"],
+                            text=True, capture_output=True, timeout=60)
+    assert result.returncode == 1
+    assert "deployer_principal_id is required in deterministic mode" in result.stdout
+    assert not (dest / "env.auto.tfvars").exists()
 
 
 # ── acl_groups for an existing destination agent (live AWS Phase A, N4) ─────
@@ -151,7 +169,8 @@ def test_deterministic_promotion_never_overwrites_the_destination_acl(tmp_path, 
     assert f"Preserved destination Genie space 'Payments' acl_groups={kept!r}" in out
 
 
-@pytest.mark.parametrize("mode", ["", 'governance_mode = "legacy"\n'])
+# Only an explicit legacy line makes a destination legacy (no line: deterministic).
+@pytest.mark.parametrize("mode", ['governance_mode = "legacy"\n'])
 def test_legacy_destination_keeps_omitting_the_agent_acl(tmp_path, mode):
     cfg, out = _promote_agent(tmp_path, mode + DEST_AGENT.replace("{acl}", ""))
 

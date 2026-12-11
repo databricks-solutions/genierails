@@ -167,7 +167,7 @@ variable "tag_assignments" {
 
 variable "governance_mode" {
   type    = string
-  default = "legacy"
+  default = "deterministic"
 }
 
 variable "table_readers" {

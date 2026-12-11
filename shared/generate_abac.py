@@ -7313,7 +7313,7 @@ def main():
     # Design decision 5: a deterministic env's governance comes from class.*
     # tags and the mask library, its Genie config from the Genie API import, so
     # generate never calls a model and needs no model endpoint.
-    deterministic_mode = auth_cfg.get("governance_mode", "legacy") == "deterministic"
+    deterministic_mode = auth_cfg.get("governance_mode", "deterministic") == "deterministic"
     if deterministic_mode:
         from deployer_identity import validation_errors as deployer_identity_errors
         from deterministic_governance import genie_acl_group_errors

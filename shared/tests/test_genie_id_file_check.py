@@ -25,6 +25,11 @@ sys.path.insert(0, str(SHARED / "scripts"))
 
 import genie_adopt_preflight as pf  # noqa: E402
 
+
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
 KEY = "sales"
 AGENT_ID = "01f1agent"
 
@@ -41,6 +46,8 @@ def _resource(instances, *, rtype="terraform_data", name="genie_space", module="
 def _env(tmp_path, resources, id_files=None):
     env = tmp_path / "prod"
     env.mkdir(parents=True, exist_ok=True)
+    # The legacy apply path: an env with no env.auto.tfvars (or no governance_mode) is deterministic.
+    (env / "env.auto.tfvars").write_text('governance_mode = "legacy"\n')
     (env / "terraform.tfstate").write_text(json.dumps({"version": 4, "resources": resources}))
     for key, content in (id_files or {}).items():
         (env / f".genie_space_id_{key}").write_text(content)
@@ -244,7 +251,7 @@ def test_maintain_warns_but_still_runs_governance(tmp_path):
     # not block masking new columns, so it warns and carries on.
     env = _env(tmp_path, [_resource([_instance()])])
     (env / "generated").mkdir()
-    (env / "env.auto.tfvars").write_text("\n")
+    (env / "env.auto.tfvars").write_text(_legacy("\n"))
     log = tmp_path / "calls"
     make_stub = tmp_path / "make-stub"
     make_stub.write_text(f"#!/bin/sh\nprintf 'make %s\\n' \"$*\" >> '{log}'\nexit 0\n")

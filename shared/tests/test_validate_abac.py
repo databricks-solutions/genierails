@@ -29,6 +29,11 @@ from validate_abac import (  # noqa: E402
 )
 
 
+def _legacy(text: str) -> str:
+    """Env config with no governance_mode was legacy before deterministic became the default."""
+    return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -1073,7 +1078,7 @@ def _envs_with_account_policy(tmp_path, values):
     rendered = ", ".join(f'"{v}"' for v in values)
     (envs / "account" / "abac.auto.tfvars").write_text(
         f'tag_policies = [{{ key = "gr_treatment", description = "t", values = [{rendered}] }}]\n')
-    (envs / "dev" / "env.auto.tfvars").write_text("")  # legacy
+    (envs / "dev" / "env.auto.tfvars").write_text(_legacy(""))  # legacy
     (envs / "dev" / "abac.auto.tfvars").write_text("groups = {}\n")
     return envs
 

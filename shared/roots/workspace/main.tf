@@ -669,7 +669,7 @@ variable "access_tier_groups" {
 
 variable "governance_mode" {
   type        = string
-  default     = "legacy"
+  default     = "deterministic"
   description = "Governance implementation selector. Deterministic mode is introduced incrementally by the rollout."
   validation {
     condition     = contains(["legacy", "deterministic"], var.governance_mode)

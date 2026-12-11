@@ -13,6 +13,15 @@ current version is in [`shared/VERSION`](shared/VERSION).
 
 ## [Unreleased]
 
+### Breaking
+
+- **Deterministic governance is the default.** Environments that never set
+  `governance_mode` now run in deterministic mode. Before upgrading an
+  existing legacy environment, add `governance_mode = "legacy"` to its
+  `env.auto.tfvars`; otherwise the next plan may revoke legacy-only `SELECT`
+  table grants or Genie `CAN_RUN` permissions. Legacy mode remains available
+  only by explicit opt-in and now prints a deprecation warning.
+
 ### Added
 
 - **Optional AI helpers** (design 18.4, decision 5): `make suggest-treatment

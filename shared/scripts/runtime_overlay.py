@@ -70,7 +70,7 @@ def _load_hcl(path: Path) -> dict:
 
 
 def deterministic(env_dir: Path) -> bool:
-    return _load_hcl(Path(env_dir) / "env.auto.tfvars").get("governance_mode", "legacy") == "deterministic"
+    return _load_hcl(Path(env_dir) / "env.auto.tfvars").get("governance_mode", "deterministic") == "deterministic"
 
 
 def enabled(env_dir: Path) -> bool:

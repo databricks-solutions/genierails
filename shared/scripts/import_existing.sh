@@ -112,7 +112,7 @@ import hcl2, sys
 path = '../env.auto.tfvars'
 try:
     with open(path) as f:
-        mode = hcl2.load(f).get('governance_mode', 'legacy')
+        mode = hcl2.load(f).get('governance_mode', 'deterministic')
     mode = (mode[0] if isinstance(mode, list) else mode or '').strip()
     if mode not in ('legacy', 'deterministic'):
         raise ValueError(f'governance_mode = {mode!r} is neither legacy nor deterministic')
