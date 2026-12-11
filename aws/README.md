@@ -17,7 +17,7 @@
 ### Local tools
 
 Install these on the machine you run `make` from (full table, macOS notes and
-what's auto-installed: [Prerequisites, Check 2](../shared/docs/prerequisites.md#software)):
+the Python packages to install: [Prerequisites, Check 2](../shared/docs/prerequisites.md#software)):
 
 | Tool | Version |
 | ---- | ------- |
@@ -26,6 +26,8 @@ what's auto-installed: [Prerequisites, Check 2](../shared/docs/prerequisites.md#
 | Terraform | >= 1.7 (CI uses 1.11) |
 | Git | any |
 | Databricks CLI | only for `make bootstrap-sp` / `make bootstrap-pipelines` ([install](https://docs.databricks.com/aws/en/dev-tools/cli/install)) |
+
+Then, from the repository root, install the pinned Python packages: `python3 -m pip install -r shared/requirements.txt`. GenieRails never installs packages itself; `make` stops with this instruction if one is missing.
 
 
 ### Which service principal roles do I need?
