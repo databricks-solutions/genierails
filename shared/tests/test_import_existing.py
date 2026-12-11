@@ -216,7 +216,7 @@ def test_a_stale_layer_local_env_file_does_not_hide_a_deterministic_env(tmp_path
     assert imports and not [argv for argv in imports if "gr_treatment" in argv[-2]]
 
 
-def test_a_missing_governance_mode_is_legacy_as_everywhere_else(tmp_path):
+def test_a_missing_governance_mode_is_deterministic_as_everywhere_else(tmp_path):
     data_access = _layer(tmp_path, 'sql_warehouse_id = "wh"\n')
     fake = fake_uc.install(tmp_path, LIVE)
     result = _run(data_access, fake)

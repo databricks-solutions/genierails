@@ -1086,7 +1086,7 @@ override _DEPLOYER_CHECK = python3 "$(SHARED_ROOT)/deployer_identity.py" check -
 override _GROUP_CHECK = python3 "$(SHARED_ROOT)/group_map.py" check --env-dir "$(ENV_DIR)" --env "$(ENV)" --command-name
 override _GROUP_MAP_RECORD = python3 "$(SHARED_ROOT)/group_map.py" record --env-dir "$(ENV_DIR)" --env "$(ENV)"
 
-# The governance mode of an env.auto.tfvars (legacy when unset).
+# The governance mode of an env.auto.tfvars (deterministic when unset; legacy requires explicit opt-in).
 override _GOVERNANCE_MODE_OF = python3 -c 'import hcl2,sys; print(hcl2.load(open(sys.argv[1])).get("governance_mode", "deterministic"))'
 
 # A deterministic env's data_access layer is applied only through the staged
