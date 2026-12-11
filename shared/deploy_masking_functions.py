@@ -32,7 +32,7 @@ from pathlib import Path
 from masking_sql_blocks import extract_function_name, parse_sql_blocks
 
 PRODUCT_NAME = "genierails"
-PRODUCT_VERSION = "0.1.0"
+PRODUCT_VERSION = _v.read_text().strip() if (_v := Path(__file__).resolve().parent / "VERSION").is_file() else "unknown"
 _AUTH_FILE: Path | None = None
 
 REQUIRED_PACKAGES = {"databricks-sdk": "databricks.sdk"}

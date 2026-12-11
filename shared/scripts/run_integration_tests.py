@@ -123,6 +123,12 @@ import time
 from pathlib import Path
 from typing import Callable
 
+try:
+    from .auth_tfvars import copy_auth_tfvars, write_auth_tfvars
+    from .cloud_providers._ansi import _warn
+except ImportError:  # run directly as scripts/run_integration_tests.py
+    from auth_tfvars import copy_auth_tfvars, write_auth_tfvars
+    from cloud_providers._ansi import _warn
 from warehouse_utils import select_warehouse
 
 # Force line-buffered stdout so that print() and subprocess output appear
@@ -942,7 +948,7 @@ def _copy_auth(src_env: str, dest_env: str) -> None:
     """Copy auth.auto.tfvars from src_env to dest_env."""
     src  = ENVS_DIR / src_env / "auth.auto.tfvars"
     dest = ENVS_DIR / dest_env / "auth.auto.tfvars"
-    shutil.copy2(src, dest)
+    copy_auth_tfvars(src, dest)
 
 
 # ---------------------------------------------------------------------------
@@ -4345,7 +4351,7 @@ def scenario_genie_only(
     _preamble_cleanup(env, fresh_env=fresh_env)
     if _auth_content and not auth_file.exists():
         auth_file.parent.mkdir(parents=True, exist_ok=True)
-        auth_file.write_text(_auth_content)
+        write_auth_tfvars(auth_file, content=_auth_content, force=True)
 
     _step("Phase 1 — Creating dev_fin test catalog")
     warehouse_id = _setup_data(auth_file, warehouse_id=warehouse_id) or warehouse_id
@@ -4387,7 +4393,7 @@ genie_only = true
         f'databricks_workspace_id   = "{ws_id}"\n'
         f'databricks_workspace_host = "{ws_host}"\n'
     )
-    (env_dir / "auth.auto.tfvars").write_text(auth_content)
+    write_auth_tfvars(env_dir / "auth.auto.tfvars", content=auth_content, force=True)
     print(f"  {_green('OK')}  auth.auto.tfvars written with minimal-privilege SP (USER + SQL entitlement)")
 
     # Write minimal abac.auto.tfvars with empty groups (genie_only skips account ops)

@@ -51,6 +51,7 @@ for _path in (SHARED_ROOT, SHARED_ROOT / "scripts"):
         sys.path.insert(0, str(_path))
 
 from scripts.hcl2_guard import import_hcl2  # noqa: E402
+from model_defaults import DEFAULT_MODELS  # noqa: E402
 from governance_policies import (  # noqa: E402
     CUSTOM_TREATMENT, DeterministicGovernanceError, normalize_sql_type, tag_treatment_errors,
 )
@@ -95,7 +96,7 @@ def endpoint(env_dir: Path, command: str) -> str:
         raise Refused(
             f"make {command} needs a model endpoint, and envs/{env_dir.name}/env.auto.tfvars has no "
             f"{ENDPOINT_KEY}. Set it to a Databricks model serving endpoint, e.g.\n"
-            f'  {ENDPOINT_KEY} = "databricks-claude-sonnet-4-6"\n'
+            f'  {ENDPOINT_KEY} = "{DEFAULT_MODELS["databricks"]}"\n'
             "Only the AI helpers use it; generate, rehearse, release and maintain never call a model.")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value):
         raise Refused(f"{ENDPOINT_KEY} = {value!r} is not a serving endpoint name")

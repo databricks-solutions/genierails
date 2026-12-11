@@ -1,4 +1,5 @@
 import sys
+import stat
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +8,16 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 from scripts import provision_test_env
+
+
+def test_write_auth_file_is_owner_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(provision_test_env, "ENVS_DIR", tmp_path)
+
+    auth_file = provision_test_env._write_auth_file(
+        "dev", "account", "client", "secret", 123, "https://workspace.example"
+    )
+
+    assert stat.S_IMODE(auth_file.stat().st_mode) == 0o600
 
 
 class _AccountAPI:

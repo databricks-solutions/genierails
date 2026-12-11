@@ -43,7 +43,7 @@ no agent's config, so it never waits for an agent that's mid-curation.
   `env.auto.tfvars`. `promote-to` never sets either in prod. An env deployed
   before in legacy mode migrates first: [legacy mode](../legacy-mode.md).
 - Settings and their precedence: [dev-to-prod reference](../../examples/dev_to_prod/REFERENCE.md#deterministic-governance-settings);
-  the mask library: [REFERENCE.md](../../REFERENCE.md).
+  the mask library: [REFERENCE.md](../../../REFERENCE.md#mask-library).
 
 <a id="govern-tables-only"></a>
 ## Govern tables only
@@ -134,7 +134,7 @@ promoted from. Then generate, check, PR, rehearse, `promote-to`, merge to
 the command to run), `release`.
 Refused: a class the library already maps (use `column_overrides`), a value that
 isn't a library treatment, and keys other than `class.*`
-([tag_treatments](../../REFERENCE.md#customer-classes-tag_treatments)).
+([tag_treatments](../../../REFERENCE.md#customer-classes-tag_treatments)).
 
 ## Tiers and group names
 
@@ -250,7 +250,7 @@ repo in a PR (`shared/` is governance-owned), run `make generate ENV=dev` and
 `make check ENV=dev`. If `make check ENV=prod` fails because prod's promoted
 output changed, run `make promote-to ENV=prod` in the same PR. Then merge,
 rehearse the source env (`promote_from`, dev by default) on the merged commit,
-`release-plan` and `release`. Read the [CHANGELOG](../../../aws/CHANGELOG.md) first.
+`release-plan` and `release`. Read the [CHANGELOG](../../../CHANGELOG.md) first.
 
 ## If it stops
 
@@ -280,4 +280,4 @@ rehearse the source env (`promote_from`, dev by default) on the merged commit,
 > - `make adopt-custom-mask ENV=dev TREATMENT=custom_<name>` (no model) copies a
 >   passed draft into `envs/dev/custom_masks/`, which you own and review like
 >   `env.auto.tfvars`, and prints the `tag_treatments` line to add
->   ([reference](../../REFERENCE.md#adopted-custom-masks)).
+>   ([reference](../../../REFERENCE.md#adopted-custom-masks)).

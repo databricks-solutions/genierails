@@ -1083,15 +1083,15 @@ def test_check_removes_the_scratch_copy_when_copying_credentials_fails(repo, tmp
     scratch_tmp = tmp_path / "scratch-tmp"
     scratch_tmp.mkdir()
     monkeypatch.setattr(check_env.tempfile, "tempdir", str(scratch_tmp))
-    copyfile = check_env.shutil.copyfile
+    secure_write = check_env.write_auth_tfvars
 
-    def failing_copyfile(source, dest, *args, **kwargs):
+    def failing_secure_write(dest, *, content, force=False):
         # The env's auth file is already copied in when the account's fails.
         if Path(dest).parts[-2:] == ("account", "auth.auto.tfvars"):
             raise OSError("disk full")
-        return copyfile(source, dest, *args, **kwargs)
+        return secure_write(dest, content=content, force=force)
 
-    monkeypatch.setattr(check_env.shutil, "copyfile", failing_copyfile)
+    monkeypatch.setattr(check_env, "write_auth_tfvars", failing_secure_write)
     args = check_env.argparse.Namespace(env="dev", cloud_dir=repo / "aws", makefile=repo / "aws" / "Makefile",
                                         make="make")
 
