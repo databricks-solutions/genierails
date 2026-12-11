@@ -1,1 +1,2 @@
-databricks-sdk>=0.28.0,<1
+# The sample-env script uses GenieRails' pinned databricks-sdk (shared/requirements.txt).
+-r ../../requirements.txt

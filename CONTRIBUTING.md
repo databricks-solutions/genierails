@@ -13,7 +13,7 @@ You need the local tools in [Prerequisites, Check 2](shared/docs/prerequisites.m
 Terraform 1.11. Then install the test dependencies, as CI does:
 
 ```bash
-pip install pytest 'python-hcl2>=7.3.1,<8'
+python3 -m pip install -r shared/requirements-dev.txt
 ```
 
 The unit tests need no Databricks, model or Terraform credentials.

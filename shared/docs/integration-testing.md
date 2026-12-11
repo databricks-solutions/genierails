@@ -52,7 +52,9 @@ make test-ci WAREHOUSE_ID=abc123
 
 Use unit tests first to catch logic bugs quickly (< 1 second, no credentials
 required), then provision a **fresh isolated environment** for integration tests
-to avoid stale quota counter issues in a shared metastore.
+to avoid stale quota counter issues in a shared metastore. Install the
+pinned packages first (from the repository root; GenieRails installs nothing
+itself): `python3 -m pip install -r shared/requirements-integration.txt`.
 
 ```
 make test-unit                              # fast — pure Python, no LLM/Terraform/Databricks
@@ -80,8 +82,8 @@ The `tests/` directory is the dev-to-prod **regression suite** — ~500+ pytest 
 **Run:**
 
 ```bash
-# Install deps once (if not already installed)
-pip install pytest 'python-hcl2>=7.3.1,<8'
+# Install the pinned deps once (run from the repository root)
+python3 -m pip install -r shared/requirements-dev.txt
 
 # Run the full suite (~500+ tests, no Databricks connection needed)
 make test-unit

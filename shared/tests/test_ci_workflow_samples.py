@@ -376,20 +376,18 @@ def test_samples_pin_the_sdk_and_terraform_the_repository_ci_uses():
             pinned = {v["name"]: v["value"] for v in pipeline["variables"] if "name" in v}
             if pinned.get("TERRAFORM_VERSION") != version:
                 problems.append(f"{path.relative_to(ROOT)}: TERRAFORM_VERSION {pinned}")
-    sdk = set()
-    # The repository's own CI installs the SDK only where it needs it.
+    # Every pip install (samples and the repository's own CI) installs one of the
+    # shared/requirements*.txt manifests, so the SDK version has one source of truth.
     repo_ci = ROOT / ".github/workflows/ci.yml"
     for path in [*GITHUB_SAMPLES, *ADO_SAMPLES, repo_ci]:
         for line in path.read_text().splitlines():
-            if "pip install" in line:
-                specs = re.findall(r"databricks-sdk[^\s']*", line)
-                if not specs and path != repo_ci:
-                    problems.append(f"{path.relative_to(ROOT)}: no databricks-sdk: {line.strip()}")
-                sdk.update(specs)
-                if "databricks-sdk" in line and not re.search(r"'databricks-sdk==\d+\.\d+\.\d+'", line):
-                    problems.append(f"{path.relative_to(ROOT)}: unpinned: {line.strip()}")
+            if "pip install" in line and not re.fullmatch(
+                    r"\s*(?:(?:- )?(?:run|script): )?pip install -r (?:\.\./)?shared/requirements(?:-dev|-integration)?\.txt",
+                    line):
+                problems.append(f"{path.relative_to(ROOT)}: not a shared/requirements*.txt install: {line.strip()}")
     assert problems == []
-    assert len(sdk) == 1, sdk
+    pins = re.findall(r"^databricks-sdk==\d+\.\d+\.\d+$", (ROOT / "shared/requirements.txt").read_text(), re.M)
+    assert len(pins) == 1, pins
 
 
 # -- where each header says the variables live ---------------------------------

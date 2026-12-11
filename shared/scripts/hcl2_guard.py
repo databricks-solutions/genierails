@@ -3,9 +3,13 @@ from __future__ import annotations
 
 import importlib.metadata
 import re
+from pathlib import Path
 
 PACKAGE = "python-hcl2"
 PIN = "python-hcl2>=7.3.1,<8"
+# The fix for a missing or unsupported python-hcl2: the pinned manifest, not a bare pip install.
+REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements.txt"
+INSTALL = f"python3 -m pip install -r {REQUIREMENTS}"
 
 
 class Hcl2VersionError(SystemExit):
@@ -41,7 +45,7 @@ def assert_supported_hcl2() -> None:
     if major is not None and major >= 8:
         raise Hcl2VersionError(
             f"ERROR: installed python-hcl2 {version} is unsupported; "
-            f"fix with: pip install '{PIN}'"
+            f"fix with: {INSTALL}"
         ) from None
 
 

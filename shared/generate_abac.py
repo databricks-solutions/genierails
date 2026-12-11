@@ -115,38 +115,23 @@ PROMPT_TEMPLATE_PATH = SCRIPT_DIR / "ABAC_PROMPT.md"
 DEFAULT_AUTH_FILE = WORK_DIR / "auth.auto.tfvars"
 DEFAULT_ENV_FILE = WORK_DIR / "env.auto.tfvars"
 
-# Pip spec -> import name. python-hcl2 8.x changed its parse output and breaks
-# the access_tier_groups rewrite, so fresh installs stay on 7.x.
+# Pip name -> import name. The versions are pinned in shared/requirements.txt;
+# nothing here installs them.
 REQUIRED_PACKAGES = {
-    "python-hcl2<8": "hcl2",
+    "python-hcl2": "hcl2",
     "databricks-sdk": "databricks.sdk",
     "pyyaml": "yaml",
 }
 
 
 def _ensure_packages():
-    """Auto-install required packages if missing."""
+    """Refuse to run, naming the requirements file, if a required package is missing."""
+    from scripts.dependencies import require
     from scripts.hcl2_guard import assert_supported_hcl2
 
-    missing = []
-    for pip_name, import_name in REQUIRED_PACKAGES.items():
-        try:
-            __import__(import_name)
-        except ImportError:
-            missing.append(pip_name)
-    if missing:
-        print(f"  Installing missing packages: {', '.join(missing)}...")
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "--quiet", *missing],
-        )
+    require(REQUIRED_PACKAGES)
+    require({"databricks-sdk (the installed one predates databricks.sdk.useragent)": "databricks.sdk.useragent"})
     assert_supported_hcl2()
-    try:
-        __import__("databricks.sdk.useragent")
-    except (ImportError, ModuleNotFoundError):
-        print("  Upgrading databricks-sdk (need databricks.sdk.useragent)...")
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "databricks-sdk"],
-        )
 
 
 def _refuse_promoted_env(auth_file) -> None:
@@ -163,9 +148,8 @@ def _refuse_promoted_env(auth_file) -> None:
 
 
 if __name__ == "__main__":
-    # Before the package check below, which can pip install or upgrade: a refused run
-    # reaches no installer. (With python-hcl2 itself missing the env can't be read, so
-    # the check installs it and main() refuses after.)
+    # Before the package check below, so a promoted env is refused as such even when
+    # a package is missing; the package check then names anything still missing.
     _pre_args = argparse.ArgumentParser(add_help=False)
     _pre_args.add_argument("--auth-file", default=str(DEFAULT_AUTH_FILE))
     _refuse_promoted_env(_pre_args.parse_known_args()[0].auth_file)
@@ -1637,7 +1621,7 @@ def call_databricks(prompt: str, model: str) -> str:
         from databricks.sdk.service.serving import ChatMessage, ChatMessageRole
     except ImportError:
         print("ERROR: databricks-sdk package not installed. Run:")
-        print("  pip install databricks-sdk")
+        print("  python3 -m pip install -r shared/requirements.txt")
         sys.exit(2)
 
     cfg = databricks_config(http_timeout_seconds=900)

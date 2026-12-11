@@ -1,0 +1,13 @@
+# Integration testing (make test-ci, scripts/provision_test_env.py,
+# scripts/run_integration_tests.py): requirements-dev.txt plus the cloud SDKs
+# scripts/cloud_providers/ provisions with. GenieRails never installs these at
+# run time:
+#
+#     python3 -m pip install -r shared/requirements-integration.txt
+-r requirements-dev.txt
+
+boto3==1.43.123
+azure-identity==1.27.1
+azure-mgmt-storage==25.3.0
+azure-mgmt-authorization==4.0.0
+azure-mgmt-databricks==3.0.0

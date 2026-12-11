@@ -145,9 +145,9 @@ RETURN CASE WHEN input IS NULL THEN NULL ELSE concat(left(input, 1), '***') END;
 def _clean_env():
     """The caller's env minus make state, with pip unable to install anything.
 
-    generate_abac.py pip-installs a missing databricks-sdk at import; the fake
-    SDK provides what it checks for, and this keeps any slip from reaching an
-    index or the real Python.
+    generate_abac.py refuses a missing databricks-sdk at import (it installs
+    nothing); the fake SDK provides what it checks for, and this keeps any
+    slip from reaching an index or the real Python.
     """
     env = {k: v for k, v in os.environ.items()
            if k not in ("MAKEFLAGS", "MAKELEVEL", "ENV", "MODE", "TREATMENT", "ENV_DIR",

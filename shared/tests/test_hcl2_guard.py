@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / "shared"
 GUARD_LINE = (
     "ERROR: installed python-hcl2 8.1.4 is unsupported; "
-    "fix with: pip install 'python-hcl2>=7.3.1,<8'"
+    f"fix with: python3 -m pip install -r {Path(__file__).resolve().parents[1] / 'requirements.txt'}"
 )
 
 
@@ -45,7 +45,7 @@ def test_guard_refuses_unsupported_major_versions(monkeypatch, version):
         hcl2_guard.assert_supported_hcl2()
     assert str(raised.value) == (
         f"ERROR: installed python-hcl2 {version} is unsupported; "
-        "fix with: pip install 'python-hcl2>=7.3.1,<8'"
+        f"fix with: python3 -m pip install -r {Path(__file__).resolve().parents[1] / 'requirements.txt'}"
     )
 
 
