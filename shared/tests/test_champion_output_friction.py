@@ -211,7 +211,8 @@ def test_deterministic_prod_banner_pushes_then_release_plan_reuses_the_source_re
 
 def test_main_passes_promote_from_as_the_banner_source_env():
     source = Path(generate_abac.__file__).read_text()
-    main_body = source[source.index("def main():"):source.index("def generate_next_steps(")]
+    # main() and the phase functions it was split into (they follow it, up to the __main__ guard).
+    main_body = source[source.index("def main():"):source.rindex('if __name__ == "__main__":')]
     assert 'source_env=str(auth_cfg.get("promote_from") or "dev")' in main_body
 
 
@@ -224,7 +225,8 @@ def test_deterministic_genie_import_points_to_classification_then_generate():
 
 def test_main_wires_champion_flow_into_header_and_next_steps():
     source = Path(generate_abac.__file__).read_text()
-    main_body = source[source.index("def main():"):source.index("def generate_next_steps(")]
+    # main() and the phase functions it was split into (they follow it, up to the __main__ guard).
+    main_body = source[source.index("def main():"):source.rindex('if __name__ == "__main__":')]
 
     assert "champion_flow = follows_walkthrough(env_file)" in main_body
     assert "access_tier_groups_set" not in source
