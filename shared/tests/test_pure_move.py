@@ -6,6 +6,7 @@ generate_abac.py to re-export it; these tests run it and prove it bites.
 """
 
 import ast
+import inspect
 import json
 import re
 import shutil
@@ -97,7 +98,7 @@ def _flip_one_byte(path: Path, name: str):
 
 def test_checker_catches_one_changed_byte_in_a_moved_function(tmp_path):
     root = _copy(tmp_path)
-    name = next(n for n in _moved() if callable(getattr(generate_abac, n)))
+    name = next(n for n in _moved() if inspect.isfunction(getattr(generate_abac, n)))
     module = check_pure_move.reexports((root / "generate_abac.py").read_text())[name]
     _flip_one_byte(root / f"{module}.py", name)
     assert _check(root) == [f"{name}: {module}.py body differs from {BASELINE['base_commit']}"]

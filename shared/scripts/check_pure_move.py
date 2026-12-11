@@ -3,7 +3,9 @@
 
 The baseline records the sha256 of every top-level definition (function,
 class or module-level assignment) in generate_abac.py at the commit before the
-split. A definition no longer in generate_abac.py must:
+split. A split done in several steps keeps, under "earlier", the hashes of the
+definitions an earlier step moved, from that step's base commit. A definition
+no longer in generate_abac.py must:
 
   - be defined in exactly one split module, byte-identical to the baseline;
   - be re-exported by generate_abac.py (`from <module> import <name>`), so
@@ -14,7 +16,7 @@ A split module may hold only moved definitions: new code there is not a move.
 Usage:
     check_pure_move.py                     # check the working tree
     check_pure_move.py --ref <commit>      # also prove the baseline is <commit>'s
-    check_pure_move.py --write-baseline --ref <commit>
+    check_pure_move.py --write-baseline --ref <commit>   # keeps earlier steps' moves
 """
 
 import argparse
@@ -28,7 +30,24 @@ from pathlib import Path
 SHARED = Path(__file__).resolve().parents[1]
 SOURCE = "generate_abac.py"
 # Modules that code split out of generate_abac.py lives in, beside it in shared/.
-SPLIT_MODULES = ("hcl_text",)
+SPLIT_MODULES = (
+    "hcl_text",
+    "abac_constants",
+    "abac_overlays",
+    "abac_tfvars",
+    "abac_ddl",
+    "abac_genie_import",
+    "abac_llm",
+    "abac_delta",
+    "abac_autofix_tags",
+    "abac_autofix_sql",
+    "abac_autofix_policies",
+    "abac_autofix_genie",
+    "abac_deterministic",
+    "abac_groups",
+    "abac_spaces",
+    "abac_next_steps",
+)
 BASELINE = SHARED / "tests" / "fixtures" / "generate_abac_split_baseline.json"
 
 
@@ -88,7 +107,12 @@ def check(root: Path, baseline: dict) -> tuple[list[str], list[str]]:
     exported = reexports(source)
     modules = {m: definitions((root / f"{m}.py").read_text())
                for m in SPLIT_MODULES if (root / f"{m}.py").exists()}
-    base = baseline["definitions"]
+    base = dict(baseline["definitions"])
+    commit = dict.fromkeys(base, baseline["base_commit"])
+    for step in baseline.get("earlier", []):
+        for name, hashes in step["definitions"].items():
+            base.setdefault(name, hashes)
+            commit.setdefault(name, step["base_commit"])
     moved, problems = [], []
 
     for name, hashes in base.items():
@@ -104,7 +128,7 @@ def check(root: Path, baseline: dict) -> tuple[list[str], list[str]]:
         module = homes[0]
         got = [_sha(s) for s in modules[module][name]]
         if got != hashes:
-            problems.append(f"{name}: {module}.py body differs from {baseline['base_commit']}")
+            problems.append(f"{name}: {module}.py body differs from {commit[name]}")
         if exported.get(name) != module:
             problems.append(f"{name}: {SOURCE} does not re-export it from {module}")
         moved.append(name)
@@ -132,7 +156,23 @@ def main(argv=None) -> int:
             parser.error("--write-baseline needs --ref")
         sha = subprocess.run(["git", "-C", str(SHARED), "rev-parse", args.ref],
                              check=True, capture_output=True, text=True).stdout.strip()
-        args.baseline.write_text(json.dumps(baseline_from_text(git_source(sha), sha), indent=1) + "\n")
+        fresh = baseline_from_text(git_source(sha), sha)
+        if args.baseline.exists():
+            # Definitions an earlier step already moved are gone from <commit>'s
+            # generate_abac.py; keep their hashes from that step's base commit.
+            old = json.loads(args.baseline.read_text())
+            steps = [{"base_commit": old["base_commit"], "definitions": old["definitions"]},
+                     *old.get("earlier", [])]
+            earlier = []
+            for step in steps:
+                kept = {name: hashes for name, hashes in step["definitions"].items()
+                        if name not in fresh["definitions"]
+                        and all(name not in e["definitions"] for e in earlier)}
+                if kept and step["base_commit"] != sha:
+                    earlier.append({"base_commit": step["base_commit"], "definitions": kept})
+            if earlier:
+                fresh["earlier"] = earlier
+        args.baseline.write_text(json.dumps(fresh, indent=1) + "\n")
         print(f"Wrote {args.baseline} from {sha}")
         return 0
 
@@ -142,6 +182,13 @@ def main(argv=None) -> int:
         if fresh["definitions"] != baseline["definitions"]:
             print(f"FAIL: {args.baseline.name} does not match {args.ref}:shared/{SOURCE}")
             return 1
+        for step in baseline.get("earlier", []):
+            then = baseline_from_text(git_source(step["base_commit"]), step["base_commit"])
+            if any(then["definitions"].get(name) != hashes
+                   for name, hashes in step["definitions"].items()):
+                print(f"FAIL: {args.baseline.name} earlier step does not match "
+                      f"{step['base_commit']}:shared/{SOURCE}")
+                return 1
     moved, problems = check(args.root, baseline)
     for problem in problems:
         print(f"FAIL: {problem}")
