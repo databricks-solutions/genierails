@@ -10,6 +10,7 @@ name: GenieRails dev (aws)
 # every earlier run of this workflow has finished.
 #
 # Requires locked remote_state.hcl files for both envs/dev and envs/account.
+# The stage's command is
 #
 #   make rehearse ENV=dev
 #
@@ -19,7 +20,8 @@ name: GenieRails dev (aws)
 # run rehearses both), so re-running an old run never applies older code
 # after newer. A newer commit outside those paths (README, .github/) starts
 # no run of its own, so it never stops this one.
-# The CI guard's only customer-pipeline exception is this exact command.
+# The CI guard permits only this dev rehearsal when locked remote state is
+# configured. Never set GENIERAILS_ALLOW_CI_APPLY in a customer pipeline.
 #
 # Auth: OIDC workload identity federation, no PATs or secrets. Variables
 # (IDs, not credentials) where make bootstrap-pipelines prints them.
