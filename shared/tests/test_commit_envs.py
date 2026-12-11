@@ -580,7 +580,7 @@ def _fresh_setup_clone(tmp_path):
                              env=_environ()).stdout
     subprocess.run(["tar", "-x", "-C", str(checkout)], input=archive, check=True)
     _git(checkout, "init", "-q", "-b", "main")
-    _git(checkout, "add", "-A")
+    _git(checkout, "add", "-A", "-f")
     _git(checkout, "commit", "-q", "-m", "upstream")
     overlay = ("shared/Makefile.shared", "shared/scripts/commit_envs.py",
                "shared/examples/dev_to_prod/env.auto.tfvars.example",
