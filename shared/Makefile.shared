@@ -765,7 +765,6 @@ override _COMMIT_ENVS = python3 "$(SHARED_ROOT)/scripts/commit_envs.py" --cloud-
 # A deterministic promoted env is refused in _guarded-bootstrap, before
 # _prepare-env writes anything (release_gate.py generate-guard): only
 # promote-to writes its generated/.
-generate: export MODEL_ENDPOINT
 generate: _guarded-bootstrap _guard-workspace-target ## Run generate_abac.py in the selected workspace environment (set SPACE="Name" to regenerate only one space; set MODE=governance|genie for self-service Genie deployments)
 	@echo "=== Generate ABAC Config ($(ENV)$(if $(SPACE), — space: $(SPACE),)$(if $(MODE), — mode: $(MODE),)) ==="
 	@status=0; python3 "$(SHARED_ROOT)/scripts/auth_configured.py" "$(ENV_DIR)/auth.auto.tfvars" || status=$$?; \

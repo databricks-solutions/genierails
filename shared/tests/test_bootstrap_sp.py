@@ -49,7 +49,43 @@ def test_model_endpoint_defaults_stay_synchronized():
     makefile = (SHARED_ROOT / "Makefile.shared").read_text()
     match = re.search(r"^MODEL_ENDPOINT \?= (\S+)$", makefile, re.M)
     assert match and match.group(1) == DEFAULT_MODELS["databricks"]
-    assert "generate: export MODEL_ENDPOINT" in makefile
+
+
+@pytest.mark.parametrize("make", ["/usr/bin/make", "/opt/homebrew/bin/gmake"])
+@pytest.mark.parametrize("via_environment", [False, True], ids=["make-var", "shell-env"])
+def test_generate_make_variable_reaches_recipe_without_export_prerequisite(
+    tmp_path, make, via_environment
+):
+    make_path = Path(make)
+    if not make_path.exists():
+        pytest.skip(f"{make} is not installed")
+    wrapper = tmp_path / "Makefile"
+    wrapper.write_text(
+        f"SHARED_ROOT := {SHARED_ROOT}\n"
+        f"CLOUD_ROOT := {tmp_path / 'cloud'}\n"
+        "CLOUD := aws\n"
+        f"include {SHARED_ROOT / 'Makefile.shared'}\n"
+        "generate: ; @printf 'MODEL_ENDPOINT=%s\\n' \"$$MODEL_ENDPOINT\"\n"
+    )
+    env = os.environ.copy()
+    if via_environment:
+        env["MODEL_ENDPOINT"] = "review-model"
+    else:
+        env.pop("MODEL_ENDPOINT", None)
+    command = [
+        str(make_path), "--no-print-directory", "-f", str(wrapper),
+        "-o", "_guarded-bootstrap", "-o", "_guard-workspace-target", "generate",
+    ]
+    if not via_environment:
+        command.append("MODEL_ENDPOINT=review-model")
+    result = subprocess.run(
+        command,
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "MODEL_ENDPOINT=review-model"
 
 
 def _fake(*, existing=False, existing_secrets=True, roles=()):

@@ -47,11 +47,11 @@ python ../../generate_abac.py --provider anthropic --model <anthropic-model-name
 
 For the default `databricks` provider, use a Databricks Foundation Model API
 endpoint name available in your workspace. A variable already exported in the
-shell is forwarded by `make`. The `generate` recipe also explicitly exports its
-`MODEL_ENDPOINT` Make variable, so both `MODEL_ENDPOINT=name make generate` and
-`make generate MODEL_ENDPOINT=name` work. Provider-specific variables exported
-by the shell are inherited; `--model` through `GENERATE_ARGS` is the most
-explicit one-run override.
+shell is forwarded by `make`. GNU Make also forwards command-line variables to
+recipes, so both `MODEL_ENDPOINT=name make generate` and
+`make generate MODEL_ENDPOINT=name` work without a target-specific export.
+Provider-specific variables exported by the shell are inherited; `--model`
+through `GENERATE_ARGS` is the most explicit one-run override.
 
 ## IdP-Synced Groups (default)
 
