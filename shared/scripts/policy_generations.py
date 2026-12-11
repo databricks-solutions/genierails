@@ -125,6 +125,7 @@ from governance_policies import (  # noqa: E402
     TAG_KEY, model_fingerprint, parse_treatment_value, replace_sql_library,
     sql_library_block,
 )
+from scripts.state_layout import StateError  # noqa: E402
 
 APPLY_STAGES = ("create", "tighten", "switch", "restore", "retire", "abandon")
 REBIND_STAGES = ("rebind-protect", "rebind-access")
@@ -1565,7 +1566,7 @@ def main(argv: list[str] | None = None) -> int:
             print(desired_generation(args.env_dir)["fingerprint"])
             return 0
         return run_hook(args.stage)
-    except (StageError, OSError, ValueError) as exc:
+    except (StageError, OSError, StateError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

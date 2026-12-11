@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import environment_lock, release_gate as rg, state_layout
+from scripts import environment_lock, policy_generations as pg, release_gate as rg, state_layout
 
 
 def _legacy(text: str) -> str:
@@ -698,6 +698,18 @@ def test_scheduled_job_move_fails_closed_on_unreadable_state(tmp_path, fake_terr
     _use_fake(monkeypatch, fake_terraform)
     assert move_scheduled_job.move(env, env / "data_access") != 0
     assert fake_terraform["log"].read_text() == ""  # no Terraform command ran
+
+
+def test_policy_generation_hook_state_errors_are_cli_errors(monkeypatch, capsys):
+    def run_hook(stage):
+        assert stage == "create"
+        raise state_layout.StateError("remote state pull failed")
+
+    monkeypatch.setattr(pg, "run_hook", run_hook)
+    assert pg.main(["hook", "create"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "ERROR: remote state pull failed\n"
 
 
 def _fd_path(fd: int) -> str:

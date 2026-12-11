@@ -89,6 +89,15 @@ current version is in [`shared/VERSION`](shared/VERSION).
 
 ### Changed
 
+- **Scheduled governance job dependencies are exact pins.** Existing
+  environments with `enable_scheduled_governance = true` will see a one-time
+  in-place update of `databricks_job.scheduled_governance[0]` on their next
+  apply, not a destroy/recreate: `environment.spec.dependencies` changes from
+  `["python-hcl2>=7.3.1,<8", "databricks-sdk", "pyyaml", "requests"]` to
+  `["python-hcl2==7.3.1", "databricks-sdk==0.150.0", "pyyaml==6.0.3",
+  "requests==2.34.2"]`, matching `shared/requirements.txt` and
+  `shared/requirements.lock`.
+
 - **`make release ENV=prod` no longer needs `MANIFEST=`.** `make release-plan`
   records the manifest it writes as the env's current one (`manifests/CURRENT`
   in the state dir; a newer `release-plan` supersedes it). A plain `make
