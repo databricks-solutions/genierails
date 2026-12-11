@@ -10,8 +10,7 @@ from scripts import make_helpers
 
 
 SCRIPT = Path(make_helpers.__file__)
-ROOT = SCRIPT.parents[2]
-BASE_REVISION = "2804b3c"
+BASELINE_MAKEFILE = SCRIPT.parents[1] / "tests/fixtures/Makefile.shared.2804b3c"
 INLINE_EXCEPTION_MARKER = "The four fixed-regex filters below are intentionally left inline"
 
 
@@ -92,6 +91,18 @@ def test_append_import_record_and_catalog_map_flags(tmp_path):
         "kind": "import", "layer": "data_access", "address": "addr", "id": "catalogs/c/config"
     }
     assert run_helper("catalog-map-flags", "a=b, ignored, c=d").stdout == "--map a=b --map c=d\n"
+
+
+def test_catalog_map_shell_quoting_preserves_dollar_and_backticks():
+    makefile = (SCRIPT.parents[1] / "Makefile.shared").read_text()
+    assert "catalog-map-flags '$(DEST_CATALOG_MAP)'" in makefile
+    result = subprocess.run(
+        f'{sys.executable} "{SCRIPT}" catalog-map-flags \'src=$HOME,dst=`whoami`\'',
+        shell=True,
+        text=True,
+        capture_output=True,
+    )
+    assert (result.returncode, result.stdout) == (0, "--map src=$HOME --map dst=`whoami`\n")
 
 
 def test_non_hcl_helpers_work_when_hcl2_cannot_be_imported(tmp_path):
@@ -185,6 +196,46 @@ def test_hcl2_guard_preserves_original_error_without_importing_hcl2(tmp_path):
     assert "hcl2 deliberately blocked" not in extracted.stderr
 
 
+def test_hcl2_guard_preserves_original_missing_hcl2_success(tmp_path):
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "sitecustomize.py").write_text(
+        "import builtins, importlib.metadata\n"
+        "original_import = builtins.__import__\n"
+        "def blocked(name, *args, **kwargs):\n"
+        "    if name == 'hcl2': raise ImportError('hcl2 deliberately blocked')\n"
+        "    return original_import(name, *args, **kwargs)\n"
+        "builtins.__import__ = blocked\n"
+        "def missing(name): raise importlib.metadata.PackageNotFoundError(name)\n"
+        "importlib.metadata.version = missing\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(shim)}
+    inline = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                f'import sys; sys.path.insert(0, {str(SCRIPT.parents[1])!r}); '
+                "from scripts.hcl2_guard import assert_supported_hcl2; assert_supported_hcl2()"
+            ),
+        ],
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    helper = subprocess.run(
+        [sys.executable, str(SCRIPT), "hcl2-guard"],
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    assert (helper.returncode, helper.stdout, helper.stderr) == (
+        inline.returncode,
+        inline.stdout,
+        inline.stderr,
+    ) == (0, "", "")
+
+
 def _inline_filter_results(makefile: str, sample: str):
     needles = (
         're.match(r"^databricks_group\\\\.groups',
@@ -210,13 +261,7 @@ def _inline_filter_results(makefile: str, sample: str):
 
 def test_documented_inline_migrate_filters_match_main_behavior():
     current = (SCRIPT.parents[1] / "Makefile.shared").read_text()
-    baseline = subprocess.run(
-        ["git", "show", f"{BASE_REVISION}:shared/Makefile.shared"],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=True,
-    ).stdout
+    baseline = BASELINE_MAKEFILE.read_text()
     sample = (
         'databricks_group.groups["a"]\n'
         'databricks_group_member.members["a"]\n'

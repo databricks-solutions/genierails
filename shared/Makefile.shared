@@ -2002,7 +2002,7 @@ promote: $(_PROMOTE_DATABRICKS_GUARD) _guarded-bootstrap _guard-workspace-target
 		$(if $(_REUSE_SOURCE_AUTH),$(_PREPARE_DEST_AUTH) || exit 1;) \
 		python3 "$(SHARED_ROOT)/scripts/remap_env_config.py" "$(SOURCE_ENV_DIR)" "$$dest_env_dir" "$(DEST_CATALOG_MAP)" || exit 1; \
 		mkdir -p "$$dest_env_dir/generated"; \
-		map_flags=$$($(_MAKE_HELPERS) catalog-map-flags "$(DEST_CATALOG_MAP)"); \
+		map_flags=$$($(_MAKE_HELPERS) catalog-map-flags '$(DEST_CATALOG_MAP)'); \
 		name_flags=(--state-env-dir "$$dest_env_dir" --auth "$$dest_env_dir/$(DATA_ACCESS_SUBDIR)/auth.auto.tfvars"); \
 		if [ "$$($(_IS_DETERMINISTIC) "$(SOURCE_ENV_DIR)/env.auto.tfvars" 2>/dev/null)" = 1 ]; then name_flags=(--pure); fi; \
 		python3 "$(SHARED_ROOT)/scripts/remap_generated_config.py" \
