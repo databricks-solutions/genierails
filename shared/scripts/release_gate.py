@@ -2737,15 +2737,20 @@ def drop_superseded_saved_plans(env_dir: Path, env: str, current_path: Path) -> 
                 for path in paths:
                     try:
                         path.unlink(missing_ok=True)
-                    except Exception:
+                    except OSError:  # the path only: the error text is never printed
                         print(f"WARNING: superseded saved plan {path} contains credentials and could not be "
                               "deleted; delete it by hand.", file=sys.stderr)
                         left.append(path)
-            except Exception:
-                print(f"WARNING: superseded saved-plan cleanup failed for {manifest_path}", file=sys.stderr)
+            # Deliberately broad (a justified exception to narrowing): this runs after the receipt
+            # is written, so no error here may crash, fail or pass the release. The warning names
+            # the path and the exception type only; its message could echo a manifest's text.
+            except Exception as exc:
+                print(f"WARNING: superseded saved-plan cleanup failed for {manifest_path} "
+                      f"({type(exc).__name__}); delete its saved plans by hand.", file=sys.stderr)
                 continue
-    except Exception:
-        print(f"WARNING: superseded saved-plan cleanup failed for {current_path}", file=sys.stderr)
+    except Exception as exc:  # deliberately broad, as above
+        print(f"WARNING: superseded saved-plan cleanup failed for {current_path} "
+              f"({type(exc).__name__}); delete its saved plans by hand.", file=sys.stderr)
     return left
 
 
