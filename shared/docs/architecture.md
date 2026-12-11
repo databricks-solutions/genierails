@@ -95,7 +95,9 @@ Service principal requirements:
 
 - `Account Admin` to look up the IdP-synced access-tier groups and assign them to the workspace (and, only in the opt-in demo/greenfield create path with `manage_groups = true`, to create account groups)
 - `Workspace Admin` to configure workspace entitlements, warehouses, and Genie resources
-- `Metastore Admin` to create tag policies, FGAC policies, grants, and masking functions
+- Tag policy creator + manager roles, and authority over the governed catalog (own it, or `SELECT` + `MANAGE` + `APPLY TAG`), to create tag policies, FGAC policies, grants, and masking functions. Metastore `CREATE CATALOG` is needed only for greenfield; the full list is in [prerequisites](prerequisites.md#service-principal)
+
+This is a high-privilege identity that is also used day to day, not only at bootstrap. For which phase uses which privilege, the risk, and the controls to apply, see [Security and operational risks](security-and-operational-risks.md#1-deployment-service-principal-blast-radius).
 
 If you already use the Databricks CLI, the same service principal details are often visible in the account console pages you used to create the CLI credentials. This quickstart intentionally stores them in `auth.auto.tfvars` instead of reading `~/.databrickscfg`. Terraform reads neither that file nor the shell's `DATABRICKS_*` and `ARM_*` auth variables: `scripts/terraform_env.sh` (used by `scripts/terraform_layer.sh` and `test.sh`) unsets them, keeping only the pipelines' OIDC `DATABRICKS_AUTH_TYPE` and token variables inside a real GitHub Actions or Azure Pipelines job and, for an `azurerm` remote-state backend, its `ARM_*` identity.
 
@@ -208,6 +210,12 @@ cannot be read or audited; `GENIE_ACL_FORCE=1` is an explicit, printed emergency
 override. Production changes must run through the pipeline; do not edit these
 resources by hand in the UI. Change production Genie ACLs by editing
 `envs/prod/env.auto.tfvars` in a PR and letting the pipeline apply it.
+
+Genie agents, their ACLs and the masking functions are created by scripts
+that Terraform runs (`local-exec`), so Terraform cannot see drift in them and
+the ACL sync runs only when its resource is (re)created. They also need the
+Python environment at destroy time. See [Terraform side effects outside
+state](security-and-operational-risks.md#2-terraform-side-effects-outside-state).
 
 When an environment switches from an auto-created warehouse to an explicit ID,
 GenieRails retains the old warehouse to prevent an unsafe delete during agent

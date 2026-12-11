@@ -50,6 +50,7 @@ Stuck? Run `make next ENV=<env>`. It prints the next command to run.
 
 - **[All docs](shared/docs/)**: the walkthrough, playbooks, architecture and troubleshooting.
 - **[Command and settings reference](REFERENCE.md)**: every `make` command and setting.
+- **[Security risks](shared/docs/security-and-operational-risks.md)**: deploy permissions and untracked side effects.
 
 ## License
 
