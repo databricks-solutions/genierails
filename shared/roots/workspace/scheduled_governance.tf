@@ -79,8 +79,9 @@ variable "scheduled_governance_serverless_client" {
 }
 
 variable "scheduled_governance_dependencies" {
-  type    = list(string)
-  default = ["python-hcl2>=7.3.1,<8", "databricks-sdk", "pyyaml", "requests"]
+  type = list(string)
+  # The pins in shared/requirements.txt (requests at its shared/requirements.lock version).
+  default = ["python-hcl2==7.3.1", "databricks-sdk==0.150.0", "pyyaml==6.0.3", "requests==2.34.2"]
 }
 
 variable "scheduled_governance_notification_emails" {

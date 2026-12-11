@@ -748,12 +748,14 @@ HCL2_PIN = "python-hcl2>=7.3.1,<8"
 HCL2_INSTALLERS = (
     *sorted(ROOT.glob("*/.github/workflows/*.yml")), *sorted(ROOT.glob("*/azure-pipelines/*.yml")),
     *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
-    SHARED / "roots/data_access/scheduled_governance.tf", SHARED / "roots/workspace/scheduled_governance.tf",
-    SHARED / "scheduled_governance.auto.tfvars.example", SHARED / "scripts/run_integration_tests.py",
-    SHARED / "scripts/setup_test_data.py", SHARED / "scripts/sync_tag_policies.py",
-    SHARED / "scripts/wait_for_tag_policies.py", SHARED / "docs/prerequisites.md",
-    SHARED / "docs/integration-testing.md",
+    # The scheduled job's dependency defaults pin ==7.3.1 (tests/test_check_deps.py).
+    SHARED / "docs/prerequisites.md", SHARED / "docs/integration-testing.md",
 )
+
+
+def test_the_requirements_manifest_pins_python_hcl2_below_8():
+    pins = re.findall(r"^python-hcl2==(\d+)\.\d+\.\d+$", (SHARED / "requirements.txt").read_text(), re.M)
+    assert pins == ["7"], pins
 
 
 def test_every_sample_and_installer_pins_python_hcl2_below_8():

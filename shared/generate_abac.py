@@ -32,7 +32,7 @@ Usage:
   python generate_abac.py --tables prod.sales.customers prod.sales.orders
 
   # Use a specific provider / model
-  python generate_abac.py --provider anthropic --model claude-sonnet-4-20250514
+  python generate_abac.py --provider anthropic --model <anthropic-model-name>
 
   # Fall back to local DDL files (legacy — requires --catalog / --schema)
   cp my_tables.sql ddl/
@@ -49,8 +49,10 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
+from model_defaults import DEFAULT_MODELS, MODEL_ENV_VARS
 from tag_vocabulary import REGISTRY
 from access_tier_groups import (
     SETTING as ACCESS_TIER_GROUPS_SETTING,
@@ -105,7 +107,7 @@ from hcl_text import (
 )
 
 PRODUCT_NAME = "genierails"
-PRODUCT_VERSION = "0.1.0"
+PRODUCT_VERSION = _v.read_text().strip() if (_v := Path(__file__).resolve().parent / "VERSION").is_file() else "unknown"
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 WORK_DIR = Path.cwd()
@@ -113,38 +115,23 @@ PROMPT_TEMPLATE_PATH = SCRIPT_DIR / "ABAC_PROMPT.md"
 DEFAULT_AUTH_FILE = WORK_DIR / "auth.auto.tfvars"
 DEFAULT_ENV_FILE = WORK_DIR / "env.auto.tfvars"
 
-# Pip spec -> import name. python-hcl2 8.x changed its parse output and breaks
-# the access_tier_groups rewrite, so fresh installs stay on 7.x.
+# Pip name -> import name. The versions are pinned in shared/requirements.txt;
+# nothing here installs them.
 REQUIRED_PACKAGES = {
-    "python-hcl2<8": "hcl2",
+    "python-hcl2": "hcl2",
     "databricks-sdk": "databricks.sdk",
     "pyyaml": "yaml",
 }
 
 
 def _ensure_packages():
-    """Auto-install required packages if missing."""
+    """Refuse to run, naming the requirements file, if a required package is missing."""
+    from scripts.dependencies import require
     from scripts.hcl2_guard import assert_supported_hcl2
 
-    missing = []
-    for pip_name, import_name in REQUIRED_PACKAGES.items():
-        try:
-            __import__(import_name)
-        except ImportError:
-            missing.append(pip_name)
-    if missing:
-        print(f"  Installing missing packages: {', '.join(missing)}...")
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "--quiet", *missing],
-        )
+    require(REQUIRED_PACKAGES)
+    require({"databricks-sdk (the installed one predates databricks.sdk.useragent)": "databricks.sdk.useragent"})
     assert_supported_hcl2()
-    try:
-        __import__("databricks.sdk.useragent")
-    except (ImportError, ModuleNotFoundError):
-        print("  Upgrading databricks-sdk (need databricks.sdk.useragent)...")
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "databricks-sdk"],
-        )
 
 
 def _refuse_promoted_env(auth_file) -> None:
@@ -161,9 +148,8 @@ def _refuse_promoted_env(auth_file) -> None:
 
 
 if __name__ == "__main__":
-    # Before the package check below, which can pip install or upgrade: a refused run
-    # reaches no installer. (With python-hcl2 itself missing the env can't be read, so
-    # the check installs it and main() refuses after.)
+    # Before the package check below, so a promoted env is refused as such even when
+    # a package is missing; the package check then names anything still missing.
     _pre_args = argparse.ArgumentParser(add_help=False)
     _pre_args.add_argument("--auth-file", default=str(DEFAULT_AUTH_FILE))
     _refuse_promoted_env(_pre_args.parse_known_args()[0].auth_file)
@@ -1635,7 +1621,7 @@ def call_databricks(prompt: str, model: str) -> str:
         from databricks.sdk.service.serving import ChatMessage, ChatMessageRole
     except ImportError:
         print("ERROR: databricks-sdk package not installed. Run:")
-        print("  pip install databricks-sdk")
+        print("  python3 -m pip install -r shared/requirements.txt")
         sys.exit(2)
 
     cfg = databricks_config(http_timeout_seconds=900)
@@ -1674,17 +1660,40 @@ def call_databricks(prompt: str, model: str) -> str:
 PROVIDERS = {
     "databricks": {
         "call": call_databricks,
-        "default_model": "databricks-claude-sonnet-4-6",
     },
     "anthropic": {
         "call": call_anthropic,
-        "default_model": "claude-sonnet-4-20250514",
     },
     "openai": {
         "call": call_openai,
-        "default_model": "gpt-4o",
     },
 }
+
+
+def resolve_model(
+    provider: str,
+    cli_model: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve CLI, provider-specific environment, then default precedence."""
+    env = os.environ if environ is None else environ
+    cli_value = (cli_model or "").strip()
+    env_value = env.get(MODEL_ENV_VARS[provider], "").strip()
+    return cli_value or env_value or DEFAULT_MODELS[provider]
+
+
+def add_model_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the provider and model arguments consumed by main()."""
+    parser.add_argument(
+        "--provider",
+        choices=list(PROVIDERS.keys()),
+        default="databricks",
+        help="LLM provider (default: databricks)",
+    )
+    parser.add_argument(
+        "--model",
+        help="Model name (overrides the selected provider's environment variable)",
+    )
 
 
 class Spinner:
@@ -6769,7 +6778,7 @@ def _run_delta_mode(auth_file: Path) -> None:
 
     provider_cfg = PROVIDERS["databricks"]
     call_fn = provider_cfg["call"]
-    model = provider_cfg["default_model"]
+    model = resolve_model("databricks")
     response_text = call_with_retries(call_fn, prompt, model, 3)
 
     # ── Parse LLM response into tag_assignments ─────────────────────────
@@ -7120,13 +7129,7 @@ def main():
         default=str(DEFAULT_AUTH_FILE),
         help="Path to auth tfvars file (default: auth.auto.tfvars)",
     )
-    parser.add_argument(
-        "--provider",
-        choices=list(PROVIDERS.keys()),
-        default="databricks",
-        help="LLM provider (default: databricks)",
-    )
-    parser.add_argument("--model", help="Model name (defaults depend on provider)")
+    add_model_arguments(parser)
     parser.add_argument(
         "--ddl-dir",
         default="ddl",
@@ -8077,7 +8080,7 @@ def main():
             configure_databricks_env(auth_cfg)
 
         provider_cfg = PROVIDERS[args.provider]
-        model = args.model or provider_cfg["default_model"]
+        model = resolve_model(args.provider, args.model)
         call_fn = provider_cfg["call"]
 
         _semantic_retry_count = 0

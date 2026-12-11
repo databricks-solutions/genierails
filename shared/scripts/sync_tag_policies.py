@@ -83,14 +83,10 @@ def _load_auth():
         raise SystemExit(
             f"ERROR: fill in {auth_path} (workspace host, client ID, and client secret)"
         ) from None
-    try:
-        from hcl2_guard import import_hcl2
-    except ImportError:
-        import subprocess
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "--quiet", "python-hcl2>=7.3.1,<8"],
-        )
-        from hcl2_guard import import_hcl2
+    from dependencies import require
+    from hcl2_guard import import_hcl2
+
+    require({"python-hcl2": "hcl2"})
 
     try:
         hcl2 = import_hcl2()

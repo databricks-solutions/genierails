@@ -115,11 +115,13 @@ variable "scheduled_governance_serverless_client" {
 
 variable "scheduled_governance_dependencies" {
   type = list(string)
+  # The pins in shared/requirements.txt (requests, which databricks-sdk pulls
+  # in, at its version in shared/requirements.lock); tests keep them in step.
   default = [
-    "python-hcl2>=7.3.1,<8",
-    "databricks-sdk",
-    "pyyaml",
-    "requests",
+    "python-hcl2==7.3.1",
+    "databricks-sdk==0.150.0",
+    "pyyaml==6.0.3",
+    "requests==2.34.2",
   ]
   description = "PyPI packages installed into the serverless environment so the read-only checks can read config and query the workspace."
 }

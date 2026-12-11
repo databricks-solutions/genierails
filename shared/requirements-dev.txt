@@ -1,0 +1,7 @@
+# Unit tests and the release-pipeline samples: requirements.txt plus the test
+# runner. GenieRails never installs these at run time:
+#
+#     python3 -m pip install -r shared/requirements-dev.txt
+-r requirements.txt
+
+pytest==8.4.2

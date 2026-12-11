@@ -18,7 +18,7 @@ try:
     import hcl2
 except ImportError:
     print("ERROR: python-hcl2 is required. Install with:")
-    print("  pip install python-hcl2")
+    print(f"  python3 -m pip install -r {Path(__file__).resolve().parents[1] / 'requirements.txt'}")
     sys.exit(2)
 
 from governance_policies import is_library_treatment_value  # noqa: E402

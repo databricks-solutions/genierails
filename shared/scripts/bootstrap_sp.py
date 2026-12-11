@@ -11,13 +11,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+SHARED_ROOT = Path(__file__).resolve().parents[1]
+if str(SHARED_ROOT) not in sys.path:
+    sys.path.insert(0, str(SHARED_ROOT))
+
+from model_defaults import DEFAULT_MODELS  # noqa: E402
+
 try:
     from .auth_tfvars import preflight_auth_tfvars, render_auth_tfvars, write_auth_tfvars
 except ImportError:  # pragma: no cover - direct script execution
     from auth_tfvars import preflight_auth_tfvars, render_auth_tfvars, write_auth_tfvars
 
 
-MODEL_ENDPOINT = "databricks-claude-sonnet-4-6"
+MODEL_ENDPOINT = DEFAULT_MODELS["databricks"]
 # Granted to the deployment SP on a TARGET_CATALOG, in grant order.
 CATALOG_PRIVILEGES = ("USE_CATALOG", "USE_SCHEMA", "SELECT", "MANAGE", "APPLY_TAG")
 

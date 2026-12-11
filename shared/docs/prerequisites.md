@@ -27,26 +27,36 @@ Everything you need before running GenieRails. Work through these checks in orde
 | Tool | Version | Check | Install |
 |------|---------|-------|---------|
 | **GNU Make** | Any | `make --version` | Preinstalled on most Linux; on macOS see the note below |
-| **Python** | 3.9+ | `python3 --version` | [python.org](https://www.python.org/downloads/) |
-| **Terraform** | >= 1.0 | `terraform --version` | [terraform.io](https://developer.hashicorp.com/terraform/install) |
+| **Python** | 3.10+ (CI uses 3.11) | `python3 --version` | [python.org](https://www.python.org/downloads/) |
+| **Terraform** | >= 1.7 (the `data_access` and `workspace` roots require it; CI uses 1.11) | `terraform --version` | [terraform.io](https://developer.hashicorp.com/terraform/install) |
 | **Git** | Any | `git --version` | [git-scm.com](https://git-scm.com/) |
 
 > **macOS note:** Apple's `/usr/bin/make` (and Homebrew) can be blocked by an unaccepted Xcode license — `make` then errors with a license/agreement message. If you hit that, install GNU Make another way (e.g. `conda install make`) and put it first on your `PATH`.
 
+**Python packages** — install the pinned set once, from the repository root, into the Python that runs `make`. GenieRails never installs packages itself; a missing one stops the command with this same instruction.
+
+```bash
+python3 -m pip install -r shared/requirements.txt              # make generate / apply / promote …
+python3 -m pip install -r shared/requirements-dev.txt          # + pytest (make test-unit; the pipeline samples)
+python3 -m pip install -r shared/requirements-integration.txt  # + cloud SDKs (make test-ci)
+```
+
+A virtual environment (`python3 -m venv .venv && . .venv/bin/activate`) keeps these pins away from other projects. For a hash-checked install, use the matching `.lock` file: `python3 -m pip install --require-hashes -r shared/requirements.lock`.
+
 <details>
-<summary><strong>Details — Auto-installed dependencies</strong></summary>
+<summary><strong>Details — Python and Terraform dependencies</strong></summary>
 
-GenieRails auto-installs its Python packages (first `make generate` / `make apply`) and auto-downloads its Terraform providers (first `terraform init`) — nothing to install by hand for the core flow. (`make test-ci` additionally needs `pytest`; see the note below.)
+The `shared/requirements*.txt` files are the single source of truth for package versions; the repository's CI and the pipeline samples install from them. Terraform providers are downloaded on first `terraform init`.
 
-**Python packages** — on first `make generate` or `make apply`:
+**Python packages** — `shared/requirements.txt`:
 
 | Package | Purpose |
 |---------|---------|
-| `python-hcl2` 7.x (`>=7.3.1,<8`; 8 changed its parse output) | Parse Terraform HCL configurations |
+| `python-hcl2` 7.x (8 changed its parse output) | Parse Terraform HCL configurations |
 | `databricks-sdk` | Databricks Python SDK |
 | `pyyaml` | Parse YAML overlay / config files |
 
-For integration testing (`make test-ci`), cloud-specific packages are also auto-installed:
+`shared/requirements-dev.txt` adds `pytest`. For integration testing (`make test-ci`), `shared/requirements-integration.txt` adds the cloud SDKs:
 
 | Package | Cloud | Purpose |
 |---------|-------|---------|
@@ -56,8 +66,6 @@ For integration testing (`make test-ci`), cloud-specific packages are also auto-
 | `azure-mgmt-authorization` | Azure | RBAC role assignments |
 | `azure-mgmt-databricks` | Azure | Workspace management |
 
-> **`make test-ci`** also needs **`pytest`** (and `'python-hcl2>=7.3.1,<8'`) present — these are *not* auto-installed. Run `pip install pytest 'python-hcl2>=7.3.1,<8'` first.
->
 > Contributors: a few unit tests exercise GNU Make 4+ options (`-Oline`, `--output-sync`). Apple's `make` is 3.81, so on macOS they run with `gmake` if present (`brew install make`) and are skipped otherwise. GenieRails itself works with either.
 
 **Terraform providers** — on first `terraform init`:
@@ -84,7 +92,7 @@ GenieRails requires outbound HTTPS (port 443) to:
 | Endpoint | Purpose |
 |----------|---------|
 | `github.com` | Clone the repository |
-| `pypi.org` (or your Python package index) | Auto-install Python packages (first run) |
+| `pypi.org` (or your Python package index) | `pip install -r shared/requirements.txt` (once) |
 | `registry.terraform.io` | Download Terraform providers (first run only) |
 | Your Databricks workspace URL | All API calls (generate, apply, verify) |
 | `accounts.cloud.databricks.com` | AWS account API (group/tag policy management) |

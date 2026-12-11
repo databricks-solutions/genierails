@@ -88,6 +88,15 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+try:
+    from .auth_tfvars import write_auth_tfvars
+except ImportError:  # run directly as scripts/provision_test_env.py
+    from auth_tfvars import write_auth_tfvars
+
+if TYPE_CHECKING:
+    from cloud_providers.base import CloudProvider
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -149,16 +158,14 @@ def _banner(title: str) -> None:
     print("=" * width)
 
 # ---------------------------------------------------------------------------
-# AWS / IAM helpers  (boto3-based, installed on demand)
+# AWS / IAM helpers  (boto3-based; boto3 comes from shared/requirements-integration.txt)
 # ---------------------------------------------------------------------------
 
 def _ensure_boto3() -> None:
-    try:
-        import boto3  # noqa: F401
-    except ImportError:
-        import subprocess
-        _warn("boto3 not found — installing…")
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "boto3"])
+    """Refuse, naming shared/requirements-integration.txt, if boto3 is missing."""
+    from dependencies import INTEGRATION_REQUIREMENTS, require
+
+    require({"boto3": "boto3"}, INTEGRATION_REQUIREMENTS)
 
 
 def _aws_session(cfg: dict[str, str], region: str):
@@ -859,7 +866,7 @@ databricks_workspace_id  = "{workspace_id}"
 databricks_workspace_host = "{workspace_host}"
 """
     auth_file = env_dir / "auth.auto.tfvars"
-    auth_file.write_text(content)
+    write_auth_tfvars(auth_file, content=content, force=True)
     return auth_file
 
 
@@ -985,9 +992,9 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
     ext_loc_url = provider.storage_url_for_ext_location(storage_result, run_id)
 
     # ------------------------------------------------------------------
-    # Ensure the SDK is new enough to support compute_mode=SERVERLESS.
-    # CustomerFacingComputeMode was added in databricks-sdk 0.6x.
-    # If it's missing, upgrade automatically (requires internet access).
+    # compute_mode=SERVERLESS needs CustomerFacingComputeMode (databricks-sdk
+    # 0.6x+; the pin in shared/requirements.txt has it). An older SDK is not
+    # upgraded here: workspace creation falls back to the REST API.
     # ------------------------------------------------------------------
     _has_compute_mode = False
     try:
@@ -995,33 +1002,10 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
         _COMPUTE_MODE = CustomerFacingComputeMode.SERVERLESS
         _has_compute_mode = True
     except ImportError:
-        pass
-
-    if not _has_compute_mode:
-        import importlib
-        import subprocess as _sp
-        _warn("databricks-sdk is too old (CustomerFacingComputeMode missing).")
-        _warn("Upgrading automatically…  (pip install --upgrade databricks-sdk)")
-        result = _sp.run(
-            [sys.executable, "-m", "pip", "install", "--upgrade", "databricks-sdk"],
-            capture_output=True, text=True,
-        )
-        if result.returncode != 0:
-            _err("Upgrade failed. Run manually:  pip install --upgrade databricks-sdk")
-            _err(result.stderr[-1000:])
-            sys.exit(1)
-        # Reload the module so the upgraded version is used in this process.
-        import databricks.sdk.service.provisioning as _prov_mod
-        importlib.reload(_prov_mod)
-        try:
-            from databricks.sdk.service.provisioning import CustomerFacingComputeMode
-            _COMPUTE_MODE = CustomerFacingComputeMode.SERVERLESS
-            _has_compute_mode = True
-            _ok("databricks-sdk upgraded successfully.")
-        except ImportError:
-            # Unlikely after a successful upgrade, but fall back to REST.
-            _warn("Could not import CustomerFacingComputeMode even after upgrade.")
-            _warn("Will use REST API fallback for workspace creation.")
+        from dependencies import install_hint
+        _warn("databricks-sdk is too old (CustomerFacingComputeMode missing); "
+              "using the REST API fallback for workspace creation.")
+        _warn(f"Install the pinned SDK with: {install_hint()}")
 
     from databricks.sdk import AccountClient
     from databricks.sdk.service.provisioning import PricingTier
@@ -1401,21 +1385,25 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
             f'catalog_storage_base      = "{ext_loc_url}"\n'
         )
         auth_path = env_dir / "auth.auto.tfvars"
-        auth_path.write_text(content)
+        write_auth_tfvars(auth_path, content=content, force=True)
         written_envs.append(str(auth_path))
         _ok(f"Wrote {auth_path.relative_to(CLOUD_ROOT)}")
 
     acct_dir = TEST_ENVS_DIR / "account"
     acct_dir.mkdir(parents=True, exist_ok=True)
-    (acct_dir / "auth.auto.tfvars").write_text(
-        f'# Generated by provision_test_env.py\n'
-        f'databricks_account_host  = "{provider.account_host}"\n'
-        f'databricks_account_id    = "{account_id}"\n'
-        f'databricks_client_id     = "{client_id}"\n'
-        f'databricks_client_secret = "{client_secret}"\n'
-        f'databricks_workspace_id  = "{ws_id}"\n'
-        f'databricks_workspace_host = "{ws_host}"\n'
-        f'{usage_policy_line}'
+    write_auth_tfvars(
+        acct_dir / "auth.auto.tfvars",
+        content=(
+            f'# Generated by provision_test_env.py\n'
+            f'databricks_account_host  = "{provider.account_host}"\n'
+            f'databricks_account_id    = "{account_id}"\n'
+            f'databricks_client_id     = "{client_id}"\n'
+            f'databricks_client_secret = "{client_secret}"\n'
+            f'databricks_workspace_id  = "{ws_id}"\n'
+            f'databricks_workspace_host = "{ws_host}"\n'
+            f'{usage_policy_line}'
+        ),
+        force=True,
     )
     _ok(f"Wrote {(acct_dir / 'auth.auto.tfvars').relative_to(CLOUD_ROOT)}")
 

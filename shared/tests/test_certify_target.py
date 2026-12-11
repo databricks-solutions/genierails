@@ -53,9 +53,13 @@ def test_certify_points_each_mode_at_its_own_approval_step(tmp_path, cloud, mode
         assert "release-plan" not in result.stderr
 
 
-@pytest.mark.parametrize("cloud", ["aws", "azure"])
-def test_changelog_records_the_removal(cloud):
-    changelog = (ROOT / cloud / "CHANGELOG.md").read_text()
+def test_changelog_records_the_removal():
+    changelog = (ROOT / "CHANGELOG.md").read_text()
     unreleased = changelog[changelog.index("## [Unreleased]"):]
     unreleased = unreleased[:unreleased.index("\n## ", 1)]
     assert "`make certify`" in unreleased and "make release ENV=<env>" in unreleased
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_cloud_changelog_points_to_the_one_changelog(cloud):
+    assert "](../CHANGELOG.md)" in (ROOT / cloud / "CHANGELOG.md").read_text()

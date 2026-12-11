@@ -26,46 +26,35 @@ exist or not) refuses until an apply from this checkout re-keys it.
 
 import argparse
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 from masking_sql_blocks import extract_function_name, parse_sql_blocks
 
 PRODUCT_NAME = "genierails"
-PRODUCT_VERSION = "0.1.0"
+PRODUCT_VERSION = _v.read_text().strip() if (_v := Path(__file__).resolve().parent / "VERSION").is_file() else "unknown"
 _AUTH_FILE: Path | None = None
 
 REQUIRED_PACKAGES = {"databricks-sdk": "databricks.sdk"}
 
 
 def _ensure_packages():
-    missing = []
-    for pip_name, import_name in REQUIRED_PACKAGES.items():
+    """Refuse to run, naming shared/requirements.txt, if databricks-sdk is missing or too old.
+
+    Inline rather than scripts/dependencies.require: Terraform runs this file on
+    its own, needing only its sibling SQL helpers. The message matches require()'s.
+    """
+    checks = {**REQUIRED_PACKAGES,
+              "databricks-sdk (the installed one predates databricks.sdk.useragent)": "databricks.sdk.useragent"}
+    for pip_name, import_name in checks.items():
         try:
             __import__(import_name)
         except ImportError:
-            missing.append(pip_name)
-    if missing:
-        print(f"  Installing missing packages: {', '.join(missing)}...")
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "--quiet", *missing],
-        )
-    try:
-        __import__("databricks.sdk.useragent")
-    except (ImportError, ModuleNotFoundError):
-        print("  Upgrading databricks-sdk (need databricks.sdk.useragent)...")
-        subprocess.check_call(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--quiet",
-                "--upgrade",
-                "databricks-sdk",
-            ],
-        )
+            requirements = Path(__file__).resolve().parent / "requirements.txt"
+            raise SystemExit(
+                f"ERROR: missing Python package(s): {pip_name}. GenieRails does not install "
+                f"packages itself; install the pinned set with: python3 -m pip install -r {requirements}"
+            ) from None
 
 
 _ensure_packages()

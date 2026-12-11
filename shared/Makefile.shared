@@ -1,7 +1,7 @@
 .PHONY: help bootstrap-sp bootstrap-pipelines genie-adopt-preflight _guard-root _prepare-env _bootstrap _guarded-bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config _guard-genie-placeholder setup init-env enable-classification generate scaffold-treatments materialize-treatment derive-assignments generate-delta audit-schema validate validate-generated coverage-gate promote plan sync-tags wait-tag-policies apply apply-governance apply-genie import migrate-state destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _prepare-classification _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo
 .PHONY: help _guard-root _prepare-env _bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config setup init-env generate generate-delta audit-schema evidence validate validate-generated promote plan sync-tags wait-tag-policies apply apply-governance apply-genie import migrate-state destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo
 .PHONY: help _guard-root _prepare-env _bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config setup init-env generate generate-delta audit-schema audit-rulebook validate validate-generated promote plan sync-tags wait-tag-policies apply apply-governance apply-genie import migrate-state destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo
-.PHONY: help _guard-root _prepare-env _bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config _guard-not-ci-apply _guard-not-ci-rebind _guard-not-databricks-compute setup init-env generate generate-delta audit-schema validate validate-generated coverage-gate rehearse certify promote plan sync-tags _sync-tags-add-only-locked wait-tag-policies apply apply-governance apply-genie import migrate-state migrate-state-dir destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo verify-access _verify-access-gate verify-access-spec verify-access-keys _verify-access-keys-readonly _guard-account-admin-env release release-plan _release-plan-roots _release-manifest maintain ungovern rebuild-governed-tables test-champion _derive-before-exposure _refresh-live-ddl promote-to _external-mask-inventory account-plan _account-plan-locked apply-account check policy-status policy-abandon policy-rebind status next
+.PHONY: help _guard-root _prepare-env _bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config _guard-not-ci-apply _guard-not-ci-rebind _guard-not-databricks-compute _check-deps setup init-env generate generate-delta audit-schema validate validate-generated coverage-gate rehearse certify promote plan sync-tags _sync-tags-add-only-locked wait-tag-policies apply apply-governance apply-genie import migrate-state migrate-state-dir destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo verify-access _verify-access-gate verify-access-spec verify-access-keys _verify-access-keys-readonly _guard-account-admin-env release release-plan _release-plan-roots _release-manifest maintain ungovern rebuild-governed-tables test-champion _derive-before-exposure _refresh-live-ddl promote-to _external-mask-inventory account-plan _account-plan-locked apply-account check policy-status policy-abandon policy-rebind status next
 
 .PHONY: capture detach-agent split-agent-files suggest-treatment draft-genie-content draft-custom-mask test-custom-mask adopt-custom-mask
 
@@ -366,8 +366,15 @@ override _DATABRICKS_COMPUTE_GUARD = dbx=; if [ -d /Workspace ]; then dbx=1; fi;
 			--opt-in "$(_DATABRICKS_COMPUTE_OPT_IN)" --opt-in-from-makeflags "$(_DATABRICKS_OPT_IN_FROM_MAKEFLAGS)" || exit 1; \
 	fi
 
-_guard-not-databricks-compute:
+_guard-not-databricks-compute: _check-deps
 	@$(_DATABRICKS_COMPUTE_GUARD)
+
+# Every package in shared/requirements.txt is installed, before any target that
+# mutates (each requires the guard above; the guarded goals also check at parse
+# time): a missing one stops make before the account layer applies, not midway
+# in data_access. Checks only, installs nothing.
+_check-deps:
+	@python3 "$(SHARED_ROOT)/scripts/check_deps.py"
 
 # Targets that write only in some modes take the guard only then, so plan's
 # same-env re-split and read-only classification prep still run: promote when
@@ -396,6 +403,10 @@ override _DATABRICKS_GUARDED_GOALS := $(strip $(filter $(_DATABRICKS_GUARDED_TAR
 ifneq ($(_DATABRICKS_GUARDED_GOALS),)
 ifeq ($(shell ( $(_DATABRICKS_COMPUTE_GUARD) ) >&2 || echo refused),refused)
 $(error make $(MAKECMDGOALS) refused before any recipe ran (Databricks compute, above))
+endif
+# The same goals check shared/requirements.txt is installed (_check-deps, at parse time for make -j).
+ifeq ($(shell python3 "$(SHARED_ROOT)/scripts/check_deps.py" >&2 || echo missing),missing)
+$(error make $(MAKECMDGOALS) refused before any recipe ran (missing Python packages, above))
 endif
 endif
 
@@ -2677,6 +2688,7 @@ override _PROVISION       := python3 "$(SHARED_ROOT)/scripts/provision_test_env.
 # Required: ACCOUNT_ID, WORKSPACE_ID. Optional: ACCOUNT_PROFILE, WORKSPACE_PROFILE, SP_NAME, MODEL_ENDPOINT, TARGET_CATALOG, PLAN=1, YES=1, ROTATE_SECRET=1, BOOTSTRAP_AUTH_ENV, BOOTSTRAP_AUTH_OVERWRITE=1.
 ACCOUNT_PROFILE ?= DEFAULT
 SP_NAME ?= genierails-deployer
+# Keep synchronized with model_defaults.DEFAULT_MODELS["databricks"] (unit-tested).
 MODEL_ENDPOINT ?= databricks-claude-sonnet-4-6
 BOOTSTRAP_AUTH_ENV ?=
 $(if $(BOOTSTRAP_AUTH_ENV),$(call _check_env_name,BOOTSTRAP_AUTH_ENV))
