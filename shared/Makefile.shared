@@ -2572,18 +2572,15 @@ import: _guard-not-ci-apply _guarded-bootstrap ## Import existing resources into
 		if [ $$workspace_rc -ne 0 ]; then exit $$workspace_rc; fi; \
 	fi
 
-# NOTE: The four fixed-regex filters below are intentionally left inline and
-# unchanged. Their escaping makes them no-ops on main; that latent bug is
-# tracked separately and must not be fixed by this refactor.
 migrate-state: _guard-not-ci-apply _bootstrap ## Migrate legacy state into account/data_access/workspace ownership
 	@echo "=== Migrate Terraform State ($(ENV)) ==="
-	@$(_DRY_RUN_GUARD); if [ -n "$$GENIERAILS_STATE_DIR" ] || [ -f "$(ENV_DIR)/remote_state.hcl" ] || [ -f "$(ACCOUNT_ENV_DIR)/remote_state.hcl" ]; then \
+	@set -e -o pipefail; $(_DRY_RUN_GUARD); if [ -n "$$GENIERAILS_STATE_DIR" ] || [ -f "$(ENV_DIR)/remote_state.hcl" ] || [ -f "$(ACCOUNT_ENV_DIR)/remote_state.hcl" ]; then \
 		echo "migrate-state upgrades the pre-layer in-checkout layout only; run it with GENIERAILS_STATE_DIR unset and no remote_state.hcl, before make migrate-state-dir." >&2; exit 1; \
 	fi; \
 	if [ "$(ENV)" = "$(ACCOUNT_ENV)" ]; then \
 		if [ ! -f "$(ACCOUNT_ENV_DIR)/terraform.tfstate" ]; then echo "No Terraform state found in $(ACCOUNT_ENV_DIR)."; exit 0; fi; \
-		"$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-list 2>/dev/null | python3 -c 'import re,sys; [print(line.strip()) for line in sys.stdin if re.match(r"^databricks_group\\.groups\\[", line.strip())]' | while read addr; do suffix="$${addr#databricks_group.groups}"; "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-mv "$$addr" "module.account.databricks_group.groups$$suffix"; done; \
-		"$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-list 2>/dev/null | python3 -c 'import re,sys; [print(line.strip()) for line in sys.stdin if re.match(r"^databricks_group_member\\.members\\[", line.strip())]' | while read addr; do suffix="$${addr#databricks_group_member.members}"; "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-mv "$$addr" "module.account.databricks_group_member.members$$suffix"; done; \
+		"$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-list 2>/dev/null | $(_MAKE_HELPERS) migrate-state-account-groups | while read addr; do suffix="$${addr#databricks_group.groups}"; "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-mv "$$addr" "module.account.databricks_group.groups$$suffix"; done; \
+		"$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-list 2>/dev/null | $(_MAKE_HELPERS) migrate-state-account-group-members | while read addr; do suffix="$${addr#databricks_group_member.members}"; "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-mv "$$addr" "module.account.databricks_group_member.members$$suffix"; done; \
 	else \
 		$(MAKE) --no-print-directory migrate-state ENV=$(ACCOUNT_ENV); \
 		legacy_dir="$(CLOUD_ROOT)/envs/$(DATA_ACCESS_SUBDIR)"; target_gov_dir="$(ENV_DIR)/$(DATA_ACCESS_SUBDIR)"; \
@@ -2596,7 +2593,7 @@ migrate-state: _guard-not-ci-apply _bootstrap ## Migrate legacy state into accou
 			echo "Migrated legacy shared data_access files into $$target_gov_dir"; \
 		fi; \
 		if [ -f "$(ENV_DIR)/$(DATA_ACCESS_SUBDIR)/terraform.tfstate" ]; then \
-			"$(ROOT_RUNNER)" data_access $(ENV) state-list 2>/dev/null | python3 -c 'import re,sys; [print(line.strip()) for line in sys.stdin if re.match(r"^module\.data_access\.databricks_tag_policy\.policies\\[", line.strip())]' | while read addr; do \
+			"$(ROOT_RUNNER)" data_access $(ENV) state-list 2>/dev/null | $(_MAKE_HELPERS) migrate-state-data-access-tag-policies | while read addr; do \
 				key=$$(printf "%s" "$$addr" | $(_MAKE_HELPERS) state-key); \
 				[ -n "$$key" ] || continue; \
 				"$(ROOT_RUNNER)" data_access $(ENV) state-rm "$$addr" >/dev/null || true; \
@@ -2614,9 +2611,9 @@ migrate-state: _guard-not-ci-apply _bootstrap ## Migrate legacy state into accou
 				"null_resource.genie_space_config module.workspace.null_resource.genie_space_config" \
 				"null_resource.genie_space_acls_created module.workspace.null_resource.genie_space_acls_created"; do \
 				old=$${pair% *}; new=$${pair#* }; \
-				"$(ROOT_RUNNER)" workspace $(ENV) state-list 2>/dev/null | $(_MAKE_HELPERS) filter-lines "^$${old}(\\[|$$)" | while read addr; do suffix="$${addr#$$old}"; "$(ROOT_RUNNER)" workspace $(ENV) state-mv "$$addr" "$$new$$suffix"; done; \
+				"$(ROOT_RUNNER)" workspace $(ENV) state-list 2>/dev/null | $(_MAKE_HELPERS) migrate-state-workspace-move "$$old" | while read addr; do suffix="$${addr#$$old}"; "$(ROOT_RUNNER)" workspace $(ENV) state-mv "$$addr" "$$new$$suffix"; done; \
 			done; \
-			"$(ROOT_RUNNER)" workspace $(ENV) state-list 2>/dev/null | python3 -c 'import re,sys; pattern=r"^(databricks_tag_policy\\.policies|databricks_entity_tag_assignment\\.assignments|time_sleep\\.wait_for_tag_propagation|databricks_grant\\.(terraform_sp_manage_catalog|catalog_access)|null_resource\\.deploy_masking_functions|databricks_policy_info\\.policies|module\\.workspace\\.(databricks_tag_policy\\.policies|databricks_entity_tag_assignment\\.assignments|time_sleep\\.wait_for_tag_propagation|databricks_grant\\.(terraform_sp_manage_catalog|catalog_access)|null_resource\\.deploy_masking_functions|databricks_policy_info\\.policies))"; [print(line.strip()) for line in sys.stdin if re.match(pattern, line.strip())]' | while read addr; do "$(ROOT_RUNNER)" workspace $(ENV) state-rm "$$addr" >/dev/null || true; done; \
+			"$(ROOT_RUNNER)" workspace $(ENV) state-list 2>/dev/null | $(_MAKE_HELPERS) migrate-state-workspace-cleanup | while read addr; do "$(ROOT_RUNNER)" workspace $(ENV) state-rm "$$addr" >/dev/null || true; done; \
 		fi; \
 		cd "$(ENV_DIR)/$(DATA_ACCESS_SUBDIR)" && if [ -f abac.auto.tfvars ]; then "$(SHARED_ROOT)/scripts/import_existing.sh"; fi; \
 	fi

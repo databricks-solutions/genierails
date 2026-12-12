@@ -89,6 +89,11 @@ current version is in [`shared/VERSION`](shared/VERSION).
 
 ### Changed
 
+- **`make migrate-state` now performs its legacy state moves.** The migration
+  filters previously lost their regex escaping after make and shell expansion,
+  so account group moves, data-access tag-policy cleanup/imports and workspace
+  cleanup silently skipped while the target still exited successfully.
+
 - **Scheduled governance job dependencies are exact pins.** Existing
   environments with `enable_scheduled_governance = true` will see a one-time
   in-place update of `databricks_job.scheduled_governance[0]` on their next
