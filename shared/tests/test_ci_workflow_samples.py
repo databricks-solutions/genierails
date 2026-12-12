@@ -29,8 +29,8 @@ from scripts.bootstrap_pipelines import Config
 
 ROOT = Path(__file__).resolve().parents[2]
 CLOUDS = ("aws", "azure")
-GITHUB_SAMPLES = sorted(ROOT.glob("*/.github/workflows/*.yml"))
-ADO_SAMPLES = sorted(ROOT.glob("*/azure-pipelines/*.yml"))
+GITHUB_SAMPLES = sorted([*ROOT.glob("*/.github/workflows/*.yml"), *ROOT.glob("*/.github/workflows/*.yaml")])
+ADO_SAMPLES = sorted([*ROOT.glob("*/azure-pipelines/*.yml"), *ROOT.glob("*/azure-pipelines/*.yaml")])
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
@@ -447,6 +447,10 @@ def test_dependabot_updates_github_actions_samples():
     expected = {"/"} | {"/" + str(p.parent.relative_to(ROOT)) for p in GITHUB_SAMPLES}
     assert expected <= _dependabot_github_actions_dirs(config)
     assert all(update["schedule"]["interval"] == "weekly" for update in github_actions)
+    assert github_actions[0]["groups"]["github-actions"] == {
+        "group-by": "dependency-name",
+        "patterns": ["*"],
+    }
 
 
 def test_dependabot_sample_workflow_dirs_reject_cloud_roots():
@@ -500,7 +504,7 @@ def test_headers_name_variables_where_bootstrap_pipelines_prints_them(cloud):
     problems = []
     for ci, samples in (("github", ROOT / cloud / ".github/workflows"), ("azure-devops", ROOT / cloud / "azure-pipelines")):
         printed = _printed_sections(cloud, ci)
-        for path in sorted(samples.glob("*.yml")):
+        for path in sorted([*samples.glob("*.yml"), *samples.glob("*.yaml")]):
             text = path.read_text()
             if ci == "github":
                 used = set(re.findall(r"\$\{\{\s*vars\.([A-Za-z0-9_]+)", text))
