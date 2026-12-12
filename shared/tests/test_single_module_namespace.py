@@ -8,6 +8,7 @@ run-by-path branch of the scripts/_shared_path.py bootstrap imports flat.
 """
 import ast
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -83,9 +84,39 @@ def test_entry_points_load_each_module_once(mode):
     assert _loaded_twice(mode, str(SHARED), *ENTRY_POINTS) == []
 
 
-@pytest.mark.parametrize("script", ["check_env.py", "release_gate.py", "move_scheduled_job.py", "commit_envs.py"])
-def test_a_script_run_by_path_loads_its_siblings_once(script):
-    # Run by path, the script itself imports the bootstrap flat (only scripts/
-    # is on sys.path then); that stateless helper is the one expected twin.
-    twice = _loaded_twice("by-path", str(SHARED), str(SCRIPTS / script), *ENTRY_POINTS)
-    assert set(twice) <= {"_shared_path"}
+BOOTSTRAPPED = sorted(p.name for p in SCRIPTS.glob("*.py") if "    import _shared_path\n" in p.read_text())
+REAL_RUNS = ["check_env.py", "release_gate.py", "move_scheduled_job.py", "commit_envs.py"]
+
+# Reports, as the interpreter exits, every module loaded under both x and scripts.x.
+_SITECUSTOMIZE = """
+import atexit, json, os, sys
+def _report():
+    with open(os.environ["MODULE_PAIRS_OUT"], "w") as out:
+        json.dump(sorted(n for n in sys.modules if "scripts." + n in sys.modules), out)
+atexit.register(_report)
+"""
+
+
+def test_bootstrapped_scripts_found():
+    assert set(REAL_RUNS) <= set(BOOTSTRAPPED) and len(BOOTSTRAPPED) > 40
+
+
+@pytest.mark.parametrize("script", BOOTSTRAPPED)
+def test_a_script_run_by_path_loads_each_module_once(script):
+    # The script's module code runs as it does under `python3 shared/scripts/<script>`
+    # (only scripts/ on sys.path), then the entry points load; nothing may be twinned,
+    # including the _shared_path bootstrap the script had to import flat.
+    assert _loaded_twice("by-path", str(SHARED), str(SCRIPTS / script), *ENTRY_POINTS) == []
+
+
+@pytest.mark.parametrize("script", REAL_RUNS)
+def test_a_real_by_path_run_loads_each_module_once(script, tmp_path):
+    hook = tmp_path / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(_SITECUSTOMIZE)
+    out = tmp_path / "pairs.json"
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH" and not k.startswith("GENIERAILS_")}
+    env.update(PYTHONPATH=str(hook), MODULE_PAIRS_OUT=str(out))
+    subprocess.run([sys.executable, str(SCRIPTS / script), "--help"], cwd=tmp_path, env=env,
+                   capture_output=True, text=True, timeout=120)
+    assert json.loads(out.read_text()) == []

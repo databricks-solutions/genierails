@@ -11,6 +11,11 @@ when imported as ``scripts.<name>``, ``import _shared_path`` when run by path)
 and calls ensure() where it needs them. Importing this module has no side
 effects. Tests get the same two directories from the pytest ``pythonpath``
 setting in pyproject.toml.
+
+Run by path, a script can only import this helper flat, as ``_shared_path``.
+ensure() then re-registers that same module object as ``scripts._shared_path``
+and drops the flat name, so later ``from . import _shared_path`` in the
+package finds it and no module is loaded under both names.
 """
 import sys
 from pathlib import Path
@@ -36,3 +41,18 @@ def ensure() -> None:
     for path in (SHARED, SCRIPTS):
         if str(path) not in present:
             sys.path.insert(0, str(path))
+    if __name__ == "_shared_path":
+        _adopt_into_package()
+
+
+def _adopt_into_package() -> None:
+    """Make this flat-imported module scripts._shared_path (or defer to the one already there)."""
+    module = sys.modules.pop("_shared_path", None)
+    if module is None:
+        return
+    if "scripts._shared_path" not in sys.modules:
+        globals()["__name__"] = "scripts._shared_path"
+        sys.modules["scripts._shared_path"] = module
+    package = sys.modules.get("scripts")
+    if package is not None and not hasattr(package, "_shared_path"):
+        package._shared_path = sys.modules["scripts._shared_path"]
