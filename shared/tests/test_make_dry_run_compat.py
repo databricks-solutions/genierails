@@ -48,7 +48,11 @@ EXPECTED_HELPER_CALLS = (
     ('$(_MAKE_HELPERS) catalog-map-flags \'$(DEST_CATALOG_MAP)\'', 1),
     ('$(_MAKE_HELPERS) append-import-record \\', 1),
     ('$(_MAKE_HELPERS) state-key', 1),
-    ('$(_MAKE_HELPERS) filter-lines "^$${old}(\\\\[|$$)"', 1),
+    ('$(_MAKE_HELPERS) migrate-state-account-groups', 1),
+    ('$(_MAKE_HELPERS) migrate-state-account-group-members', 1),
+    ('$(_MAKE_HELPERS) migrate-state-data-access-tag-policies', 1),
+    ('$(_MAKE_HELPERS) migrate-state-workspace-move "$$old"', 1),
+    ('$(_MAKE_HELPERS) migrate-state-workspace-cleanup', 1),
 )
 
 
@@ -118,7 +122,7 @@ def _without_helper_implementation(text: str, cloud: Path) -> str:
 
 def test_every_extracted_call_site_has_expected_subcommand_and_arguments():
     current = (ROOT / "shared/Makefile.shared").read_text()
-    assert sum(count for _, count in EXPECTED_HELPER_CALLS) == 26
+    assert sum(count for _, count in EXPECTED_HELPER_CALLS) == 30
     for invocation, count in EXPECTED_HELPER_CALLS:
         assert current.count(invocation) == count, invocation
 

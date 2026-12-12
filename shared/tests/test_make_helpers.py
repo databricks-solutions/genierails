@@ -10,8 +10,6 @@ from scripts import make_helpers
 
 
 SCRIPT = Path(make_helpers.__file__)
-BASELINE_MAKEFILE = SCRIPT.parents[1] / "tests/fixtures/Makefile.shared.2804b3c"
-INLINE_EXCEPTION_MARKER = "The four fixed-regex filters below are intentionally left inline"
 
 
 def run_helper(*args, input_text=None):
@@ -236,49 +234,100 @@ def test_hcl2_guard_preserves_original_missing_hcl2_success(tmp_path):
     ) == (0, "", "")
 
 
-def _inline_filter_results(makefile: str, sample: str):
-    needles = (
-        're.match(r"^databricks_group\\\\.groups',
-        're.match(r"^databricks_group_member\\\\.members',
-        're.match(r"^module\\.data_access\\.databricks_tag_policy',
-        'pattern=r"^(databricks_tag_policy',
-    )
-    results = []
-    for needle in needles:
-        line = next(line for line in makefile.splitlines() if needle in line)
-        start = line.index("python3 -c")
-        end = line.index(" | while", start)
-        result = subprocess.run(
-            line[start:end],
-            shell=True,
-            input=sample,
-            text=True,
-            capture_output=True,
-        )
-        results.append((result.returncode, result.stdout, result.stderr))
-    return results
-
-
-def test_documented_inline_migrate_filters_match_main_behavior():
-    current = (SCRIPT.parents[1] / "Makefile.shared").read_text()
-    baseline = BASELINE_MAKEFILE.read_text()
-    sample = (
-        'databricks_group.groups["a"]\n'
-        'databricks_group_member.members["a"]\n'
-        'module.data_access.databricks_tag_policy.policies["k1"]\n'
-        'module.workspace.databricks_grant.catalog_access["x"]\n'
-    )
-    current_results = _inline_filter_results(current, sample)
-    baseline_results = _inline_filter_results(baseline, sample)
-    assert current_results == baseline_results
-    assert [result[0] for result in current_results] == [1, 1, 1, 0]
-    assert all(result[1] == "" for result in current_results)
+@pytest.mark.parametrize(
+    ("command", "args", "input_text", "expected"),
+    [
+        (
+            "migrate-state-account-groups",
+            (),
+            "\n".join(
+                [
+                    'databricks_group.groups["admins"]',
+                    "databricks_group.groups[0]",
+                    'module.account.databricks_group.groups["admins"]',
+                    'databricks_group.groups_extra["admins"]',
+                    'data.databricks_group.groups["admins"]',
+                    "",
+                ]
+            ),
+            'databricks_group.groups["admins"]\ndatabricks_group.groups[0]\n',
+        ),
+        (
+            "migrate-state-account-group-members",
+            (),
+            "\n".join(
+                [
+                    'databricks_group_member.members["admins|alice"]',
+                    "databricks_group_member.members[0]",
+                    'module.account.databricks_group_member.members["admins|alice"]',
+                    'databricks_group_member.members_extra["admins|alice"]',
+                    "",
+                ]
+            ),
+            'databricks_group_member.members["admins|alice"]\ndatabricks_group_member.members[0]\n',
+        ),
+        (
+            "migrate-state-data-access-tag-policies",
+            (),
+            "\n".join(
+                [
+                    'module.data_access.databricks_tag_policy.policies["pii"]',
+                    'module.account.databricks_tag_policy.policies["pii"]',
+                    'module.data_access.databricks_tag_policy.policies_extra["pii"]',
+                    'databricks_tag_policy.policies["pii"]',
+                    "",
+                ]
+            ),
+            'module.data_access.databricks_tag_policy.policies["pii"]\n',
+        ),
+        (
+            "migrate-state-workspace-move",
+            ("databricks_sql_endpoint.warehouse",),
+            "\n".join(
+                [
+                    "databricks_sql_endpoint.warehouse",
+                    "databricks_sql_endpoint.warehouse[0]",
+                    "module.workspace.databricks_sql_endpoint.warehouse[0]",
+                    "databricks_sql_endpoint.warehouse_extra[0]",
+                    "",
+                ]
+            ),
+            "databricks_sql_endpoint.warehouse\ndatabricks_sql_endpoint.warehouse[0]\n",
+        ),
+        (
+            "migrate-state-workspace-cleanup",
+            (),
+            "\n".join(
+                [
+                    'databricks_tag_policy.policies["pii"]',
+                    "databricks_entity_tag_assignment.assignments[0]",
+                    'module.workspace.databricks_grant.catalog_access["main"]',
+                    "module.workspace.null_resource.deploy_masking_functions",
+                    'module.data_access.databricks_entity_tag_assignment.assignments["x"]',
+                    'databricks_tag_policy.policies_extra["pii"]',
+                    'module.workspace.databricks_grant.catalog_access_extra["main"]',
+                    "",
+                ]
+            ),
+            (
+                'databricks_tag_policy.policies["pii"]\n'
+                "databricks_entity_tag_assignment.assignments[0]\n"
+                'module.workspace.databricks_grant.catalog_access["main"]\n'
+                "module.workspace.null_resource.deploy_masking_functions\n"
+            ),
+        ),
+    ],
+)
+def test_migrate_state_filters_match_only_intended_addresses(command, args, input_text, expected):
+    result = run_helper(command, *args, input_text=input_text)
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected, "")
 
 
 def test_makefile_has_only_documented_inline_python_and_one_phony_declaration():
     text = (SCRIPT.parents[1] / "Makefile.shared").read_text()
-    assert text.count("python3 -c") == 4
-    assert text.count(INLINE_EXCEPTION_MARKER) == 1
+    migrate_recipe = text[text.index("\nmigrate-state:"):text.index("\n_destroy-layer:")]
+    assert "python3 -c" not in migrate_recipe
+    assert "set -e -o pipefail;" in migrate_recipe
     phony = [line for line in text.splitlines() if line.startswith(".PHONY:")]
     assert len(phony) == 1
     assert "_check-deps" in phony[0].split()

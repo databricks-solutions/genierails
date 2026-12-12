@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -150,13 +151,48 @@ def cmd_append_import_record(args: argparse.Namespace) -> int:
 
 
 def cmd_filter_lines(args: argparse.Namespace) -> int:
-    import re
-
     pattern = re.compile(args.pattern)
     for line in sys.stdin:
         if pattern.match(line.strip()):
             print(line.strip())
     return 0
+
+
+def _filter_state_lines(pattern: re.Pattern[str]) -> int:
+    for line in sys.stdin:
+        address = line.strip()
+        if pattern.match(address):
+            print(address)
+    return 0
+
+
+def cmd_migrate_state_account_groups(_args: argparse.Namespace) -> int:
+    return _filter_state_lines(re.compile(r"^databricks_group\.groups\["))
+
+
+def cmd_migrate_state_account_group_members(_args: argparse.Namespace) -> int:
+    return _filter_state_lines(re.compile(r"^databricks_group_member\.members\["))
+
+
+def cmd_migrate_state_data_access_tag_policies(_args: argparse.Namespace) -> int:
+    return _filter_state_lines(re.compile(r"^module\.data_access\.databricks_tag_policy\.policies\["))
+
+
+def cmd_migrate_state_workspace_move(args: argparse.Namespace) -> int:
+    return _filter_state_lines(re.compile(rf"^{re.escape(args.address)}(?:\[|$)"))
+
+
+def cmd_migrate_state_workspace_cleanup(_args: argparse.Namespace) -> int:
+    resources = (
+        r"databricks_tag_policy\.policies",
+        r"databricks_entity_tag_assignment\.assignments",
+        r"time_sleep\.wait_for_tag_propagation",
+        r"databricks_grant\.(?:terraform_sp_manage_catalog|catalog_access)",
+        r"null_resource\.deploy_masking_functions",
+        r"databricks_policy_info\.policies",
+    )
+    resource_pattern = "|".join(resources)
+    return _filter_state_lines(re.compile(rf"^(?:module\.workspace\.)?(?:{resource_pattern})(?:\[|$)"))
 
 
 def cmd_state_key(_args: argparse.Namespace) -> int:
@@ -206,6 +242,12 @@ def parser() -> argparse.ArgumentParser:
     item.add_argument("resource_id")
     item = command("filter-lines", cmd_filter_lines)
     item.add_argument("pattern")
+    command("migrate-state-account-groups", cmd_migrate_state_account_groups)
+    command("migrate-state-account-group-members", cmd_migrate_state_account_group_members)
+    command("migrate-state-data-access-tag-policies", cmd_migrate_state_data_access_tag_policies)
+    item = command("migrate-state-workspace-move", cmd_migrate_state_workspace_move)
+    item.add_argument("address")
+    command("migrate-state-workspace-cleanup", cmd_migrate_state_workspace_cleanup)
     command("state-key", cmd_state_key)
     command("hcl2-guard", cmd_hcl2_guard)
     return result
