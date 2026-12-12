@@ -31,7 +31,7 @@ from tests.test_ai_helpers import (  # noqa: F401 (fixtures)
     MASK_REPLY, FakeModel, FakeWarehouse, _drafted_mask, _make as _helper_make, _model_calls, _not_ci, _run, envs,
     repo,
 )
-from weakening import GovernanceState, Protection, check_weakenings, find_weakenings
+from scripts.weakening import GovernanceState, Protection, check_weakenings, find_weakenings
 
 
 def _legacy(text: str) -> str:
@@ -842,7 +842,7 @@ def test_release_gate_threads_the_value_and_names_the_custom_generation():
 
 
 def test_the_weakening_cli_reads_the_value(tmp_path):
-    from weakening import main
+    from scripts.weakening import main
 
     def state(value):
         return {"columns": {COLUMN: {"t2": {"level": "partial", "consequence": "p", "value": value}}}}

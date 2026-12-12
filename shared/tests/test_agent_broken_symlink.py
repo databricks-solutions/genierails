@@ -268,7 +268,7 @@ def test_check_links_passes_a_normal_env_and_ignores_other_names(tmp_path):
 
 
 def test_promote_never_writes_through_a_broken_destination_link(tmp_path, capsys):
-    import agent_promote
+    from scripts import agent_promote
 
     dev, prod = tmp_path / "envs/dev", tmp_path / "envs/prod"
     (dev / "agents").mkdir(parents=True)

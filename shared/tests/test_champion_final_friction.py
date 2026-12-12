@@ -35,7 +35,7 @@ NOTE_SCRIPT = SHARED / "scripts/masking_replace_note.py"
 NOTE = ("Note: replacing terraform_data.masking_functions only re-runs CREATE OR REPLACE; "
         "it never drops live mask functions.")
 
-from masking_replace_note import needs_note  # noqa: E402
+from scripts.masking_replace_note import needs_note  # noqa: E402
 
 UNUSED_FN = """
 -- Drafted but never used by a policy.

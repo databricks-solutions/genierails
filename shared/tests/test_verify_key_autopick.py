@@ -43,10 +43,10 @@ from verify_effective_access import (  # noqa: E402
     no_key_message,
     pick_table_key,
 )
-import release_helpers as rh  # noqa: E402
-import remap_env_config  # noqa: E402
-import resolve_env_config  # noqa: E402
-import saved_settings  # noqa: E402
+from scripts import release_helpers as rh  # noqa: E402
+from scripts import remap_env_config  # noqa: E402
+from scripts import resolve_env_config  # noqa: E402
+from scripts import saved_settings  # noqa: E402
 
 
 def _legacy(text: str) -> str:

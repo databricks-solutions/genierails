@@ -19,8 +19,20 @@ SCRIPTS = Path(__file__).resolve().parent
 SHARED = SCRIPTS.parent
 
 
+def _resolved(entry: str) -> str:
+    try:
+        return str(Path(entry or ".").resolve())
+    except (OSError, RuntimeError):
+        return entry
+
+
 def ensure() -> None:
-    """Put shared/ and shared/scripts at the front of sys.path unless already on it."""
+    """Put shared/ and shared/scripts at the front of sys.path unless already on it.
+
+    Entries are compared resolved, so /tmp/x and /private/tmp/x (macOS) or a
+    symlinked checkout count as the same directory and aren't added twice.
+    """
+    present = {_resolved(entry) for entry in sys.path}
     for path in (SHARED, SCRIPTS):
-        if str(path) not in sys.path:
+        if str(path) not in present:
             sys.path.insert(0, str(path))

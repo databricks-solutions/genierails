@@ -728,7 +728,7 @@ def delete_ack_key(env: str, key: str) -> str:
 
 
 def _ack_keys(env_dir: Path, env: str) -> set[str]:
-    from ack_file import AckFileError, parse_file
+    from scripts.ack_file import AckFileError, parse_file
 
     path = Path(env_dir) / "ack.txt"
     if not path.is_file():

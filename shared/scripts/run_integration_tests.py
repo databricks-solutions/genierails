@@ -123,13 +123,19 @@ import time
 from pathlib import Path
 from typing import Callable
 
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
+
 try:
     from .auth_tfvars import copy_auth_tfvars, write_auth_tfvars
     from .cloud_providers._ansi import _warn
 except ImportError:  # run directly as scripts/run_integration_tests.py
-    from auth_tfvars import copy_auth_tfvars, write_auth_tfvars
-    from cloud_providers._ansi import _warn
-from warehouse_utils import select_warehouse
+    from scripts.auth_tfvars import copy_auth_tfvars, write_auth_tfvars
+    from scripts.cloud_providers._ansi import _warn
+from scripts.warehouse_utils import select_warehouse  # noqa: E402
 
 # Force line-buffered stdout so that print() and subprocess output appear
 # in the correct order when the test runner is invoked with piped stdout.
@@ -142,11 +148,6 @@ if not sys.stdout.line_buffering:
 
 SCRIPT_DIR  = Path(__file__).resolve().parent
 MODULE_ROOT = SCRIPT_DIR.parent          # …/genie/shared/
-if __package__:  # imported as scripts.<name>
-    from . import _shared_path
-else:  # run by path: python3 shared/scripts/<name>.py
-    import _shared_path
-_shared_path.ensure()
 _default_cloud = os.environ.get("CLOUD_PROVIDER", "aws").lower()
 CLOUD_ROOT  = Path(os.environ.get("CLOUD_ROOT", MODULE_ROOT.parent / _default_cloud))
 
@@ -160,7 +161,7 @@ ENVS_DIR    = Path(os.environ.get("ENVS_DIR", CLOUD_ROOT / "envs"))
 
 def _genie_id_files(env_dir: Path, pattern: str) -> list[Path]:
     """The env's Genie ID files matching ``pattern``: in envs/<env>, or the state dir's records/."""
-    from state_layout import records_dir
+    from scripts.state_layout import records_dir
 
     return list(records_dir(Path(env_dir)).glob(pattern))
 

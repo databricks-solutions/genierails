@@ -21,8 +21,8 @@ SHARED = Path(__file__).parents[1]
 ROOT = SHARED.parent
 
 from scripts import coverage_fix, migration  # noqa: E402
-import classification_completeness  # noqa: E402
-import run_scheduled_governance  # noqa: E402
+from scripts import classification_completeness  # noqa: E402
+from scripts import run_scheduled_governance  # noqa: E402
 from generate_abac import generate_next_steps  # noqa: E402
 
 DETERMINISTIC_STG = 'governance_mode = "deterministic"\npromote_from = "stg"\n'

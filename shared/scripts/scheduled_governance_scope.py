@@ -13,14 +13,16 @@ Usage:
 A missing or unparsable file passes: the other env checks report it.
 """
 
-import importlib
 import sys
 from pathlib import Path
 
-try:
-    from hcl2_guard import import_hcl2
-except ModuleNotFoundError:  # imported as scripts.scheduled_governance_scope
-    import_hcl2 = importlib.import_module("scripts.hcl2_guard").import_hcl2
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
+
+from scripts.hcl2_guard import import_hcl2  # noqa: E402
 
 
 def _enabled(value) -> bool:

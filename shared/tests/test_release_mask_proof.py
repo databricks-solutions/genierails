@@ -21,7 +21,7 @@ from tests import script_stubs
 SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED.parent
 
-import release_helpers as rh  # noqa: E402
+from scripts import release_helpers as rh  # noqa: E402
 
 
 def _legacy(text: str) -> str:

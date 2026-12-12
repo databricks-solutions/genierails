@@ -18,7 +18,7 @@ import pytest
 SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED / "roots" / "workspace"
 
-import coverage_gate as cg  # noqa: E402
+from scripts import coverage_gate as cg  # noqa: E402
 from tests.terraform_helpers import TIMEOUT, shared_copy, skip_if_providers_unavailable  # noqa: E402
 
 pytestmark = pytest.mark.skipif(shutil.which("terraform") is None, reason="terraform not installed")
@@ -121,7 +121,7 @@ class _Live:
         return sorted(tables)
 
     def read(self, tables):
-        import agent_coverage as ac
+        from scripts import agent_coverage as ac
         value = "email_partial__string__0a1b2c3d"
         own = {"name": f"cat_gr_mask_cat_{value}_partial", "function_name": f"cat.sch.gr_mask_{value}_partial",
                "policy_type": "POLICY_TYPE_COLUMN_MASK", "conditions": [f"hasTagValue('gr_treatment', '{value}')"]}
@@ -134,7 +134,7 @@ class _Live:
 
 @pytest.mark.parametrize("masked", [True, False])
 def test_live_agent_check_feeds_the_real_workspace_gate(tmp_path, data_dir, capsys, masked):
-    import agent_coverage as ac
+    from scripts import agent_coverage as ac
 
     env, runner = _deterministic_env(tmp_path, data_dir)
     assert ac.run(env, "prod", runner, "", snapshot_factory=lambda _d: _Live(masked)) == 0
@@ -154,7 +154,7 @@ def test_live_agent_check_feeds_the_real_workspace_gate(tmp_path, data_dir, caps
 
 
 def test_a_forged_live_result_withholds(tmp_path, data_dir, capsys):
-    import agent_coverage as ac
+    from scripts import agent_coverage as ac
 
     env, runner = _deterministic_env(tmp_path, data_dir)
     (env / ac.RESULT_FILENAME).write_text(json.dumps({

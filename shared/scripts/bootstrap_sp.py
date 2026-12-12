@@ -23,7 +23,7 @@ from model_defaults import DEFAULT_MODELS  # noqa: E402
 try:
     from .auth_tfvars import preflight_auth_tfvars, render_auth_tfvars, write_auth_tfvars
 except ImportError:  # pragma: no cover - direct script execution
-    from auth_tfvars import preflight_auth_tfvars, render_auth_tfvars, write_auth_tfvars
+    from scripts.auth_tfvars import preflight_auth_tfvars, render_auth_tfvars, write_auth_tfvars
 
 
 MODEL_ENDPOINT = DEFAULT_MODELS["databricks"]

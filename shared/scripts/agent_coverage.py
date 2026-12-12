@@ -274,7 +274,7 @@ class LiveSnapshot:
 
     def __init__(self, env_dir: Path):
         from scripts.audit_schema_drift import _get_sdk_client, _get_warehouse_id
-        from reader_inventory import DatabricksSource
+        from scripts.reader_inventory import DatabricksSource
 
         self.client = _get_sdk_client(env_dir)
         warehouse = _get_warehouse_id(env_dir, self.client)

@@ -27,11 +27,7 @@ else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
 _shared_path.ensure()
 
-try:
-    from hcl2_guard import import_hcl2
-except ModuleNotFoundError:
-    import importlib
-    import_hcl2 = importlib.import_module("scripts.hcl2_guard").import_hcl2
+from scripts.hcl2_guard import import_hcl2  # noqa: E402
 
 hcl2 = import_hcl2()
 

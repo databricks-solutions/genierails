@@ -27,18 +27,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-try:
-    from hcl2_guard import import_hcl2
-except ModuleNotFoundError:
-    import importlib
-    import_hcl2 = importlib.import_module("scripts.hcl2_guard").import_hcl2
-
 SHARED_ROOT = Path(__file__).resolve().parent.parent
 if __package__:  # imported as scripts.<name>
     from . import _shared_path
 else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
 _shared_path.ensure()
+
+from scripts.hcl2_guard import import_hcl2  # noqa: E402
 
 from access_tier_groups import _assignment_spans, _hcl_string, display_path  # noqa: E402
 from verify_effective_access import normalize_key_map  # noqa: E402

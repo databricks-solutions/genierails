@@ -90,13 +90,19 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
+
 try:
     from .auth_tfvars import write_auth_tfvars
 except ImportError:  # run directly as scripts/provision_test_env.py
-    from auth_tfvars import write_auth_tfvars
+    from scripts.auth_tfvars import write_auth_tfvars
 
 if TYPE_CHECKING:
-    from cloud_providers.base import CloudProvider
+    from scripts.cloud_providers.base import CloudProvider
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -146,7 +152,7 @@ def _display_path(p: Path) -> Path:
 # ANSI helpers
 # ---------------------------------------------------------------------------
 
-from cloud_providers._ansi import _green, _red, _cyan, _yellow, _step, _ok, _warn, _err
+from scripts.cloud_providers._ansi import _green, _red, _cyan, _yellow, _step, _ok, _warn, _err
 
 def _bold(s: str)  -> str:  return f"\033[1m{s}\033[0m"
 
@@ -163,7 +169,7 @@ def _banner(title: str) -> None:
 
 def _ensure_boto3() -> None:
     """Refuse, naming shared/requirements-integration.txt, if boto3 is missing."""
-    from dependencies import INTEGRATION_REQUIREMENTS, require
+    from scripts.dependencies import INTEGRATION_REQUIREMENTS, require
 
     require({"boto3": "boto3"}, INTEGRATION_REQUIREMENTS)
 
@@ -631,10 +637,10 @@ def _get_cloud_provider(cfg: dict) -> "CloudProvider":
     """Return the appropriate cloud provider based on config."""
     cloud = cfg.get("CLOUD_PROVIDER", _default_cloud).lower()
     if cloud == "aws":
-        from cloud_providers.aws_provider import AWSProvider
+        from scripts.cloud_providers.aws_provider import AWSProvider
         return AWSProvider()
     elif cloud == "azure":
-        from cloud_providers.azure_provider import AzureProvider
+        from scripts.cloud_providers.azure_provider import AzureProvider
         return AzureProvider()
     raise ValueError(f"Unsupported CLOUD_PROVIDER: {cloud}")
 
@@ -1002,7 +1008,7 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
         _COMPUTE_MODE = CustomerFacingComputeMode.SERVERLESS
         _has_compute_mode = True
     except ImportError:
-        from dependencies import install_hint
+        from scripts.dependencies import install_hint
         _warn("databricks-sdk is too old (CustomerFacingComputeMode missing); "
               "using the REST API fallback for workspace creation.")
         _warn(f"Install the pinned SDK with: {install_hint()}")

@@ -153,7 +153,7 @@ def live_policy_lister(
     unavailable = auth_path is None or not auth_path.is_file()
     if auth_path is not None:
         _shared_path.ensure()
-        from auth_configured import AuthStatus, auth_status
+        from scripts.auth_configured import AuthStatus, auth_status
         status = auth_status(auth_path)
         unavailable = status is not AuthStatus.CONFIGURED
         if status is AuthStatus.UNREADABLE:
@@ -168,7 +168,7 @@ def live_policy_lister(
     def fetch(catalog: str) -> set[str]:
         nonlocal client
         if client is None:
-            from auth_configured import workspace_client
+            from scripts.auth_configured import workspace_client
             client = workspace_client(
                 auth_path,
                 http_timeout_seconds=30,

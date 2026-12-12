@@ -1,7 +1,7 @@
 """Tests for catalog remapping logic (remap_generated_config.py)."""
 
 
-from remap_generated_config import remap_hcl, remap_sql, parse_catalog_pairs
+from scripts.remap_generated_config import remap_hcl, remap_sql, parse_catalog_pairs
 
 
 class TestParseCatalogPairs:

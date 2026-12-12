@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-import ack_file
+from scripts import ack_file
 
 
 def test_parse_every_supported_kind_and_environment():

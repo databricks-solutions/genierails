@@ -12,6 +12,7 @@ if __package__:  # imported as scripts.<name>
     from . import _shared_path
 else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
+_shared_path.ensure()
 
 DETERMINISTIC_BEGIN = "# GENIERAILS_DETERMINISTIC_DEFAULTS_BEGIN\n"
 DETERMINISTIC_END = "# GENIERAILS_DETERMINISTIC_DEFAULTS_END\n"
@@ -56,7 +57,6 @@ def cmd_manage_groups_false(args: argparse.Namespace) -> int:
 
 
 def cmd_hcl2_guard(_args: argparse.Namespace) -> int:
-    _shared_path.ensure()
     from scripts.hcl2_guard import assert_supported_hcl2
 
     assert_supported_hcl2()
@@ -64,14 +64,12 @@ def cmd_hcl2_guard(_args: argparse.Namespace) -> int:
 
 
 def cmd_valid_deployer(args: argparse.Namespace) -> int:
-    _shared_path.ensure()
     from deployer_identity import validation_errors
 
     return 1 if validation_errors(load_hcl(args.path)) else 0
 
 
 def cmd_follows_walkthrough(args: argparse.Namespace) -> int:
-    _shared_path.ensure()
     from walkthrough_marker import follows_walkthrough
 
     return 0 if follows_walkthrough(Path(args.path)) else 1

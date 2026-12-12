@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 SCRIPTS_DIR = Path(__file__).parent.parent / "scripts"
 
-from warehouse_utils import DEFAULT_WAREHOUSE_NAME, select_warehouse  # noqa: E402
+from scripts.warehouse_utils import DEFAULT_WAREHOUSE_NAME, select_warehouse  # noqa: E402
 
 
 def _warehouse(name: str, state: str, warehouse_id: str) -> SimpleNamespace:

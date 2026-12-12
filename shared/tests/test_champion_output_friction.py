@@ -34,7 +34,7 @@ TF_CAPTURE = SHARED / "tests/fixtures/terraform_target_apply.txt"  # real Terraf
 USAGE_POLICY_CAPTURE = SHARED / "tests/fixtures/terraform_usage_policy_error.txt"
 REPO = SHARED.parent
 
-from filter_target_warnings import filter_lines  # noqa: E402
+from scripts.filter_target_warnings import filter_lines  # noqa: E402
 
 
 def _legacy_dest(dest) -> None:

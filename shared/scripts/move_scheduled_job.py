@@ -29,7 +29,7 @@ if __package__:  # imported as scripts.<name>
 else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
 _shared_path.ensure()
-import state_layout  # noqa: E402
+from scripts import state_layout  # noqa: E402
 
 
 def holds_job(state: dict | None) -> bool:

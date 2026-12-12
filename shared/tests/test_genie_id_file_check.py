@@ -21,7 +21,7 @@ SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED.parent
 SCRIPT = SHARED / "scripts" / "genie_adopt_preflight.py"
 
-import genie_adopt_preflight as pf  # noqa: E402
+from scripts import genie_adopt_preflight as pf  # noqa: E402
 
 
 def _legacy(text: str) -> str:

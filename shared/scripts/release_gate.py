@@ -106,7 +106,7 @@ else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
 _shared_path.ensure()
 
-from state_layout import data_access_subdir, root_state_paths, state_json  # noqa: E402
+from scripts.state_layout import data_access_subdir, root_state_paths, state_json  # noqa: E402
 from scripts import setup_repo  # noqa: E402
 
 STATE_DIR_ENV = "GENIERAILS_STATE_DIR"
@@ -198,7 +198,7 @@ def cloud_dir_of(env_dir: Path) -> Path:
 
 
 def state_root(cloud_dir: Path) -> Path:
-    from state_layout import checked_state_dir
+    from scripts.state_layout import checked_state_dir
 
     base = checked_state_dir()  # a missing GENIERAILS_STATE_DIR refuses, never an empty store
     cloud_dir = Path(cloud_dir).resolve()
@@ -917,7 +917,7 @@ def last_release(cloud_dir: Path, env: str) -> dict | None:
 # -- provenance ---------------------------------------------------------------
 
 def _ack_entries(env_dir: Path, env: str):
-    from ack_file import parse_file
+    from scripts.ack_file import parse_file
 
     path = Path(env_dir) / "ack.txt"
     return parse_file(path, env) if path.is_file() else ()
@@ -1223,7 +1223,7 @@ def account_provenance(env_dir: Path, env: str = ACCOUNT_ENV, *, remote: str = "
 
 def _committed_acks(repo: Path, env_dir: Path, env: str, ref: str):
     """The acknowledgements in envs/<env>/ack.txt at the reviewed committed ref."""
-    from ack_file import parse_text
+    from scripts.ack_file import parse_text
 
     shown = git(repo, "show", f"{ref}:{_rel(repo, Path(env_dir) / 'ack.txt')}", check=False)
     return parse_text(shown.stdout, env) if shown.returncode == 0 else ()
@@ -1383,7 +1383,7 @@ def _partial_versions(settings: Mapping) -> dict[str, str]:
 
 def governance_states(before: Mapping, after: Mapping):
     """weakening.GovernanceState before and after, over one principal universe."""
-    from weakening import GovernanceState, Protection
+    from scripts.weakening import GovernanceState, Protection
     from scripts.policy_generations import ALL_USERS
 
     universe = {ALL_USERS}
@@ -1462,7 +1462,7 @@ def live_release_evidence(env_dir: Path, after: Mapping, inventories,
     which exists in the account: resolve its membership through account SCIM.
     A direct or nested live SELECT found through that closure remains evidence.
     """
-    from reader_inventory import group_members_of
+    from scripts.reader_inventory import group_members_of
     import group_map
 
     tiers = sorted(set(after["settings"].get("access_tier_groups") or []))
@@ -1516,9 +1516,9 @@ def reports(env_dir: Path, env: str, *, reader_source: Callable[[], object] | No
             rollback: Mapping | None = None,
             account_group_source: Callable[[], Mapping[str, Iterable[str]]] | None = None) -> dict:
     """Reader inventory and refuse-weakening, reconciled once against ack.txt."""
-    from ack_file import merge_consequences, reconcile
-    from reader_inventory import Grant, check_readers, inventory_readers
-    from weakening import check_weakenings
+    from scripts.ack_file import merge_consequences, reconcile
+    from scripts.reader_inventory import Grant, check_readers, inventory_readers
+    from scripts.weakening import check_weakenings
     from dataclasses import asdict
     from scripts import migration
     import group_map
@@ -1699,7 +1699,7 @@ def carried_weakening_acknowledgements(env_dir: Path, env: str, keys: set[str]) 
 
 def _databricks_reader_source(env_dir: Path, warehouse_id: str):
     def build():
-        from reader_inventory import DatabricksSource
+        from scripts.reader_inventory import DatabricksSource
         from scripts.audit_schema_drift import _get_sdk_client
 
         return DatabricksSource(
@@ -1710,7 +1710,7 @@ def _databricks_reader_source(env_dir: Path, warehouse_id: str):
 # -- live snapshot --------------------------------------------------------------
 
 def live_policies(env_dir: Path, catalogs: Iterable[str], lister=None) -> dict[str, list[str]]:
-    from remap_generated_config import live_policy_lister
+    from scripts.remap_generated_config import live_policy_lister
 
     lister = lister or live_policy_lister(
         Path(env_dir) / data_access_subdir() / "auth.auto.tfvars")
@@ -1765,7 +1765,7 @@ def _catalogs(abac: Path) -> set[str]:
 
 def _rename_kept(path: Path, kept: Mapping[str, str]) -> None:
     import re
-    from remap_generated_config import _top_level_list_span
+    from scripts.remap_generated_config import _top_level_list_span
 
     if not kept or not path.is_file():
         return

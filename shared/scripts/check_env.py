@@ -594,7 +594,7 @@ def _check(args) -> None:
         # The structural plan doesn't re-read live tags (a plan applies nothing;
         # the gate withholds new grants), so it hands the plan the one-time
         # token that skips the derive (scripts/exposure_token.py).
-        from exposure_token import ENV_VAR, mint
+        from scripts.exposure_token import ENV_VAR, mint
 
         token = mint(scratch.envs / env)
         from scripts.state_layout import STRUCTURAL_CHECK_TOKEN_ENV, mint_structural_check_token

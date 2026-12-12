@@ -5,7 +5,7 @@ import time
 import pytest
 from types import SimpleNamespace
 
-import classification_completeness as cc
+from scripts import classification_completeness as cc
 
 
 def test_manifest_write_remaps_catalog_and_keeps_class_tags(tmp_path):

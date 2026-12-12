@@ -24,8 +24,8 @@ from tests.terraform_helpers import TIMEOUT, shared_copy, skip_if_providers_unav
 SHARED = Path(__file__).resolve().parents[1]
 
 from generate_abac import _render_fgac_policy_block  # noqa: E402
-import remap_generated_config  # noqa: E402
-from remap_generated_config import (  # noqa: E402
+from scripts import remap_generated_config  # noqa: E402
+from scripts.remap_generated_config import (  # noqa: E402
     live_policy_lister,
     read_state_policy_keys,
     remap_hcl,

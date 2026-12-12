@@ -37,8 +37,8 @@ else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
 _shared_path.ensure()
 
-import bootstrap_sp as sp_helpers  # noqa: E402
-from bootstrap_sp import (  # noqa: E402
+from scripts import bootstrap_sp as sp_helpers  # noqa: E402
+from scripts.bootstrap_sp import (  # noqa: E402
     _caller_context,
     _credentials_absent,
     _error_details,

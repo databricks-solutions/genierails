@@ -76,7 +76,7 @@ def retained_deterministic_values(key: str, current_values: set[str]) -> set[str
 def _load_auth():
     """Read auth.auto.tfvars and return config dict + set SDK env vars."""
     auth_path = WORK_DIR / "auth.auto.tfvars"
-    from auth_configured import AuthStatus, auth_status
+    from scripts.auth_configured import AuthStatus, auth_status
     status = auth_status(auth_path)
     if status is AuthStatus.UNREADABLE:
         raise SystemExit(f"ERROR: {auth_path} can't be read") from None
@@ -86,8 +86,8 @@ def _load_auth():
         raise SystemExit(
             f"ERROR: fill in {auth_path} (workspace host, client ID, and client secret)"
         ) from None
-    from dependencies import require
-    from hcl2_guard import import_hcl2
+    from scripts.dependencies import require
+    from scripts.hcl2_guard import import_hcl2
 
     require({"python-hcl2": "hcl2"})
 
@@ -441,7 +441,7 @@ def main(argv=None):
     tfvars_path = Path(args.tfvars)
     desired_policies = []
     if tfvars_path.exists():
-        from hcl2_guard import import_hcl2
+        from scripts.hcl2_guard import import_hcl2
 
         hcl2 = import_hcl2()
         with open(tfvars_path) as f:
@@ -456,7 +456,7 @@ def main(argv=None):
     auth_cfg = _load_auth()
 
     # Get auth token from the env-pinned OAuth client.
-    from auth_configured import workspace_client
+    from scripts.auth_configured import workspace_client
     from databricks.sdk.service.tags import TagPolicy, Value
     host = _str(auth_cfg.get("databricks_workspace_host", ""))
     client_id = _str(auth_cfg.get("databricks_client_id", ""))

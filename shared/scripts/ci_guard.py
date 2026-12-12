@@ -37,6 +37,7 @@ if __package__:  # imported as scripts.<name>
     from . import _shared_path
 else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
+_shared_path.ensure()
 
 CI_MARKERS = ("TF_BUILD", "JENKINS_URL", "GITLAB_CI", "BUILDKITE", "CIRCLECI")
 CI_VALUES = ("true", "1", "yes")
@@ -86,9 +87,8 @@ def apply_allowed(environ: Mapping[str, str] | None = None, *,
 
 def dev_rehearse_allowed(env_dir: Path, env: str, cloud_dir: Path, cloud_root: Path | None) -> bool:
     """state_layout.ci_allowed, as the guard runs it; any error means not allowed."""
-    _shared_path.ensure()
     try:
-        from state_layout import ci_allowed
+        from scripts.state_layout import ci_allowed
 
         return ci_allowed(env_dir, env, cloud_dir, cloud_root)
     except Exception:

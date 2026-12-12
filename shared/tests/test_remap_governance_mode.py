@@ -12,7 +12,7 @@ from pathlib import Path
 import hcl2
 import pytest
 
-import saved_settings  # noqa: E402
+from scripts import saved_settings  # noqa: E402
 
 
 def _legacy(text: str) -> str:

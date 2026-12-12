@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-import ack_file
-import weakening as wk
+from scripts import ack_file
+from scripts import weakening as wk
 
 
 ENV = "prod"

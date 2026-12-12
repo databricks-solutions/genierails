@@ -4,23 +4,19 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 from pathlib import Path
 
 if __package__:  # imported as scripts.<name>
     from . import _shared_path
 else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
+_shared_path.ensure()
 
-try:
-    from hcl2_guard import import_hcl2
-except ModuleNotFoundError:  # imported as scripts.footprint
-    import_hcl2 = importlib.import_module("scripts.hcl2_guard").import_hcl2
+from scripts.hcl2_guard import import_hcl2  # noqa: E402
 
 
 def load_env_config(env_dir: str | Path) -> dict:
     """envs/<env>/env.auto.tfvars with the per-agent files merged in (shared/agent_files.py)."""
-    _shared_path.ensure()
     from agent_files import AgentFileError, merged_config
 
     try:

@@ -22,8 +22,8 @@ else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
 _shared_path.ensure()
 
-from dependencies import RUNTIME_REQUIREMENTS, install_hint  # noqa: E402
-from hcl2_guard import Hcl2VersionError, assert_supported_hcl2  # noqa: E402
+from scripts.dependencies import RUNTIME_REQUIREMENTS, install_hint  # noqa: E402
+from scripts.hcl2_guard import Hcl2VersionError, assert_supported_hcl2  # noqa: E402
 
 
 def pinned(path: Path = RUNTIME_REQUIREMENTS) -> dict[str, str]:

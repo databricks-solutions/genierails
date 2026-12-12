@@ -86,7 +86,7 @@ def test_wait_for_tag_policies_load_auth_refuses_malformed_without_secret(tmp_pa
 
 
 def test_auth_configured_malformed_is_false_without_raising(tmp_path):
-    from auth_configured import auth_configured
+    from scripts.auth_configured import auth_configured
 
     auth = _write_malformed(tmp_path / "auth.auto.tfvars")
     assert auth_configured(auth) is False
@@ -205,7 +205,7 @@ def test_data_access_subdir_override_used_for_live_policies_path(tmp_path, monke
         seen.append(Path(path))
         return lambda _catalog: set()
 
-    import remap_generated_config
+    from scripts import remap_generated_config
     monkeypatch.setattr(remap_generated_config, "live_policy_lister", fake_lister)
     rg.live_policies(env_dir, ["cat"])
     assert seen == [auth]

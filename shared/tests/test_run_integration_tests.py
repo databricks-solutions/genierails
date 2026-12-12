@@ -1,7 +1,7 @@
 import stat
 from pathlib import Path
 
-import run_integration_tests as runner  # noqa: E402
+from scripts import run_integration_tests as runner  # noqa: E402
 
 
 def test_multi_env_warehouse_fallback_warns_without_name_error(tmp_path, monkeypatch, capsys):

@@ -602,7 +602,7 @@ def main(argv: list[str] | None = None) -> int:
         managed: Sequence[Grant] = ()
         if args.genierails_grants:
             managed = [Grant(**row) for row in json.loads(args.genierails_grants.read_text())]
-        from ack_file import parse_file
+        from scripts.ack_file import parse_file
         entries = parse_file(args.ack_file, args.env)
         source = DatabricksSource(args.warehouse_id, None, 120, args.auth_file)
         keys = {entry.key for entry in entries}

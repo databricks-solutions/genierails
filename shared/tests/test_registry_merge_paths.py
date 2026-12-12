@@ -7,8 +7,8 @@ import pytest
 SHARED_DIR = Path(__file__).parent.parent
 SCRIPTS_DIR = SHARED_DIR / "scripts"
 
-from split_abac_config import merge_tag_policies  # noqa: E402
-from merge_space_configs import (  # noqa: E402
+from scripts.split_abac_config import merge_tag_policies  # noqa: E402
+from scripts.merge_space_configs import (  # noqa: E402
     merge_into_assembled,
     merge_treatment_overrides,
 )

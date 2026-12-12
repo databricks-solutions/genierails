@@ -53,8 +53,8 @@ if __package__:  # imported as scripts.<name>
 else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
 _shared_path.ensure()
-from auth_tfvars import template_text  # noqa: E402
-from hcl2_guard import import_hcl2  # noqa: E402
+from scripts.auth_tfvars import template_text  # noqa: E402
+from scripts.hcl2_guard import import_hcl2  # noqa: E402
 
 TEMPLATE_KEYS = ("databricks_account_id", "databricks_client_id", "databricks_client_secret",
                  "databricks_workspace_id", "databricks_workspace_host")

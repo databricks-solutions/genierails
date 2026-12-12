@@ -68,7 +68,13 @@ import sys
 import time
 from pathlib import Path
 
-from warehouse_utils import DEFAULT_WAREHOUSE_NAME, select_warehouse
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
+
+from scripts.warehouse_utils import DEFAULT_WAREHOUSE_NAME, select_warehouse  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 WORK_DIR = Path.cwd()
@@ -574,13 +580,13 @@ def _ensure_catalog(
 
 def _ensure_packages():
     """Refuse, naming shared/requirements.txt, if a required package is missing."""
-    from dependencies import require
+    from scripts.dependencies import require
 
     require({"python-hcl2": "hcl2", "databricks-sdk": "databricks.sdk"})
 
 
 def _load_auth(auth_file: Path) -> dict:
-    from dependencies import require
+    from scripts.dependencies import require
 
     require({"python-hcl2": "hcl2"})
     import hcl2

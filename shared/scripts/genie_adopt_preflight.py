@@ -39,7 +39,7 @@ else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
 _shared_path.ensure()
 
-from state_layout import record_path, state_json  # noqa: E402
+from scripts.state_layout import record_path, state_json  # noqa: E402
 
 LEGACY_TYPE = "null_resource"
 LEGACY_NAME = "genie_space_create"

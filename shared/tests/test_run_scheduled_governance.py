@@ -13,7 +13,7 @@ import pytest
 
 SCRIPTS_DIR = Path(__file__).parent.parent / "scripts"
 
-import run_scheduled_governance as rsg  # noqa: E402
+from scripts import run_scheduled_governance as rsg  # noqa: E402
 
 REPO_ROOT = Path(rsg.REPO_ROOT)
 

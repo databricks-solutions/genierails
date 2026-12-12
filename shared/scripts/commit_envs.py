@@ -80,8 +80,8 @@ else:  # run by path: python3 shared/scripts/<name>.py
     import _shared_path
 _shared_path.ensure()
 
-import customer_gitignore  # noqa: E402
-import setup_repo  # noqa: E402
+from scripts import customer_gitignore  # noqa: E402
+from scripts import setup_repo  # noqa: E402
 
 STEPS = {
     "setup": "GenieRails: set up {env} (make setup ENV={env})",

@@ -314,7 +314,7 @@ def _swap_symlink(dest):
 @pytest.mark.parametrize("swap", [_swap_configured, _edit_in_place, _swap_symlink],
                          ids=["new-configured-file", "edited-in-place", "symlink"])
 def test_destination_swapped_after_validation_is_not_overwritten(tmp_path, monkeypatch, swap):
-    import prepare_destination_auth as module
+    from scripts import prepare_destination_auth as module
     source = tmp_path / "src.auth.auto.tfvars"
     source.write_text(_source_auth())
     dest = tmp_path / "dest" / "auth.auto.tfvars"

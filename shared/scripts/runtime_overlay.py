@@ -192,7 +192,7 @@ def kept_policy_names(
     can't be listed, two older forms are deployed, or the promoted name is
     taken by a policy GenieRails doesn't manage.
     """
-    from remap_generated_config import remap_policy_name, remote_policy_name
+    from scripts.remap_generated_config import remap_policy_name, remote_policy_name
 
     sources: dict[str, list[str]] = {}
     for src, dest in catalog_map.items():
@@ -244,7 +244,7 @@ def kept_policy_names(
 
 def apply_kept_names(env_dir: Path, kept: Mapping[str, str]) -> None:
     """Rename the overlay's fgac_policies to their deployed names."""
-    from remap_generated_config import _top_level_list_span
+    from scripts.remap_generated_config import _top_level_list_span
 
     path = overlay_dir(env_dir) / FILES[0]
     if not kept or not path.is_file():
@@ -262,7 +262,7 @@ def apply_kept_names(env_dir: Path, kept: Mapping[str, str]) -> None:
 
 def build_kept_names(env_dir: Path, *, state_keys=None, live_names=None) -> dict[str, str]:
     """Rebuild the kept-name map for the current overlay and apply it."""
-    from remap_generated_config import live_policy_lister, read_state_policy_keys
+    from scripts.remap_generated_config import live_policy_lister, read_state_policy_keys
 
     env_dir = Path(env_dir)
     # A catalog mapped to itself (S2) is refused before the overlay is touched.
@@ -283,7 +283,7 @@ def build_kept_names(env_dir: Path, *, state_keys=None, live_names=None) -> dict
         current = [str(p.get("name")) for p in policies]
         promoted = [dict(p) | {"name": reverse.get(name, name)} for p, name in zip(policies, current)]
         if state_keys is None:
-            from state_layout import state_json
+            from scripts.state_layout import state_json
             state = state_json(env_dir, env_dir.name, "data_access") or {}
             state_keys = read_state_policy_keys(state=state)
         if live_names is None:
