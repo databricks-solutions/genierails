@@ -34,7 +34,7 @@ CLOUD_SPECIFIC: dict[str, dict[str, set[str]]] = {
         "aws": {
             "# The \"dev\" environment's variables (the dev deployer and dev state role):",
             "#   DEV_DEPLOYER_CLIENT_ID  DEV_STATE_ROLE_ARN  DEV_STATE_REGION",
-            "      - uses: aws-actions/configure-aws-credentials@v4",
+            "      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1",
             "          role-to-assume: ${{ vars.DEV_STATE_ROLE_ARN }}",
             "          aws-region: ${{ vars.DEV_STATE_REGION }}",
         },
@@ -46,7 +46,7 @@ CLOUD_SPECIFIC: dict[str, dict[str, set[str]]] = {
             "      ARM_CLIENT_ID: ${{ vars.DEV_STATE_CLIENT_ID }}",
             "      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}",
             "      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}",
-            "      - uses: azure/login@v2",
+            "      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1",
             "          client-id: ${{ vars.DEV_STATE_CLIENT_ID }}",
             "          tenant-id: ${{ vars.AZURE_TENANT_ID }}",
             "          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}",

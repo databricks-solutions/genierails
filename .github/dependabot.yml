@@ -3,7 +3,7 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - "/"
-      - "/aws"
-      - "/azure"
+      - "/aws/.github/workflows"
+      - "/azure/.github/workflows"
     schedule:
       interval: weekly
