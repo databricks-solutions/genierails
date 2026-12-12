@@ -2574,7 +2574,7 @@ import: _guard-not-ci-apply _guarded-bootstrap ## Import existing resources into
 
 migrate-state: _guard-not-ci-apply _bootstrap ## Migrate legacy state into account/data_access/workspace ownership
 	@echo "=== Migrate Terraform State ($(ENV)) ==="
-	@set -e -o pipefail; state_list() { layer="$$1"; env_name="$$2"; if ! "$(ROOT_RUNNER)" "$$layer" "$$env_name" state-list 2>/dev/null; then echo "ERROR: terraform state list failed for $$layer" >&2; return 1; fi; }; $(_DRY_RUN_GUARD); if [ -n "$$GENIERAILS_STATE_DIR" ] || [ -f "$(ENV_DIR)/remote_state.hcl" ] || [ -f "$(ACCOUNT_ENV_DIR)/remote_state.hcl" ]; then \
+	@set -e -o pipefail; state_list() { layer="$$1"; env_name="$$2"; output="$$("$(ROOT_RUNNER)" "$$layer" "$$env_name" state-list 2>&1)" || { echo "ERROR: terraform state list failed for $$layer" >&2; [ -z "$$output" ] || printf '%s\n' "$$output" >&2; return 1; }; [ -z "$$output" ] || printf '%s\n' "$$output"; }; $(_DRY_RUN_GUARD); if [ -n "$$GENIERAILS_STATE_DIR" ] || [ -f "$(ENV_DIR)/remote_state.hcl" ] || [ -f "$(ACCOUNT_ENV_DIR)/remote_state.hcl" ]; then \
 		echo "migrate-state upgrades the pre-layer in-checkout layout only; run it with GENIERAILS_STATE_DIR unset and no remote_state.hcl, before make migrate-state-dir." >&2; exit 1; \
 	fi; \
 	if [ "$(ENV)" = "$(ACCOUNT_ENV)" ]; then \

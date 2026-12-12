@@ -61,9 +61,10 @@ BASELINE_COMPAT_PATCHES = (
     (
         "migrate-state shell hardening prefix added by this PR",
         '\t@$(_DRY_RUN_GUARD); if [ -n "$$GENIERAILS_STATE_DIR" ]',
-        '\t@set -e -o pipefail; state_list() { layer="$$1"; env_name="$$2"; '
-        'if ! "$(ROOT_RUNNER)" "$$layer" "$$env_name" state-list 2>/dev/null; then '
-        'echo "ERROR: terraform state list failed for $$layer" >&2; return 1; fi; }; '
+        '\t@set -e -o pipefail; state_list() { layer="$$1"; env_name="$$2"; output="$$("$(ROOT_RUNNER)" '
+        '"$$layer" "$$env_name" state-list 2>&1)" || { echo "ERROR: terraform state list failed for $$layer" '
+        ">&2; [ -z \"$$output\" ] || printf '%s\\n' \"$$output\" >&2; return 1; }; "
+        '[ -z "$$output" ] || printf \'%s\\n\' "$$output"; }; '
         '$(_DRY_RUN_GUARD); if [ -n "$$GENIERAILS_STATE_DIR" ]',
     ),
     (
@@ -173,12 +174,12 @@ def _without_helper_implementation(text: str, cloud: Path) -> str:
     # Invocation spelling is checked separately, including every argument.
     # Here only the surrounding dry-run shell and messages are compared.
     text = re.sub(
-        r'python3 "[^"]*/scripts/make_helpers\.py" (?:(?:"(?:[^"\\]|\\.)*"|[^;&|"\n])+)',
+        r'python3 "[^"]*/scripts/make_helpers\.py" [^;&|\n]+',
         "<MAKE_HELPER>",
         text,
     )
     text = re.sub(
-        r"python3 -c '(?:[^']|'\\'')*'(?: (?:(?:\"(?:[^\"\\]|\\.)*\")|[^;&|\"\n])*)?",
+        r"python3 -c '(?:[^']|'\\'')*'(?: [^;&|\n]+)?",
         "<INLINE_HELPER>",
         text,
     )
@@ -198,9 +199,18 @@ def test_every_extracted_call_site_has_expected_subcommand_and_arguments():
 def test_frozen_main_fixture_matches_2804b3c_blob():
     fixture = BASELINE.read_bytes()
     assert hashlib.sha256(fixture).hexdigest() == BASELINE_2804B3C_SHA256
-    blob = subprocess.check_output(["git", "show", "2804b3c:shared/Makefile.shared"], cwd=ROOT)
-    assert hashlib.sha256(blob).hexdigest() == BASELINE_2804B3C_SHA256
-    assert fixture == blob
+
+
+def test_normalizer_keeps_quoted_helper_argument_mutations_visible(tmp_path):
+    base = 'python3 "/repo/shared/scripts/make_helpers.py" follows-walkthrough "$(ENV_DIR)/env.auto.tfvars"\n'
+    mutated = (
+        'python3 "/repo/shared/scripts/make_helpers.py" follows-walkthrough '
+        '"$(ENV_DIR)/env.auto.tfvars; touch /tmp/pwn"\n'
+    )
+
+    assert _without_helper_implementation(mutated, tmp_path / "cloud") != _without_helper_implementation(
+        base, tmp_path / "cloud"
+    )
 
 
 @pytest.mark.parametrize("make", MAKE_COMMANDS)

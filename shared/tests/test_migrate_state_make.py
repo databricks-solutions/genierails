@@ -58,7 +58,7 @@ module.account.databricks_tag_policy.policies["pii"]
 
 MIGRATED_DATA_ACCESS_STATE = """\
 module.data_access.databricks_entity_tag_assignment.assignments["pii|catalog.schema.table.column"]
-module.data_access.databricks_grants.catalog["catalog"]
+module.data_access.databricks_grant.catalog_access["catalog|analysts"]
 """
 
 MIGRATED_WORKSPACE_STATE = """\
@@ -219,6 +219,7 @@ def test_migrate_state_reports_state_list_failure(make, tmp_path):
 
     assert result.returncode != 0
     assert "ERROR: terraform state list failed for account" in result.stderr
+    assert "terraform state list boom" in result.stderr
     assert calls == []
 
 
