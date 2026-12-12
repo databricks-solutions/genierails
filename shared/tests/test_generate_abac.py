@@ -2407,8 +2407,3 @@ def test_generated_tfvars_strip_governance_mode():
     assert "governance_mode" not in output
     assert "groups = {}" in output
 
-
-def test_auto_install_pins_python_hcl2_below_8():
-    import generate_abac
-
-    assert "python-hcl2<8" in generate_abac.REQUIRED_PACKAGES

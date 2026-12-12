@@ -401,12 +401,12 @@ run "plain_plan_still_grants" {
 }
 
 
-# held_access_grants and rebind_table_grants belong to make policy-rebind: in
-# any other plan they are ignored (holding a grant back would revoke it), and
-# the check says so.
+# held_access_grants belongs to staged policy phases and rebind_table_grants
+# belongs to make policy-rebind: in any other plan they are ignored, and the
+# check says so.
 run "rebind_variables_outside_rebind_are_ignored" {
   command         = plan
-  expect_failures = [check.rebind_grants_only_in_rebind]
+  expect_failures = [check.held_grants_only_in_staged_phases]
   variables {
     policy_stage        = ""
     held_access_grants  = ["terraform_sp_manage_catalog|cat"]

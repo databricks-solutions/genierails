@@ -50,6 +50,15 @@ variable "databricks_workspace_host" {
 }
 """
 
+
+def _lock_pins():
+    return {m.group(1).lower(): m.group(2) for m in
+            re.finditer(r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)", (SHARED / "requirements.lock").read_text(), re.M)}
+
+
+def _pin(package: str) -> str:
+    return f'"{package}=={_lock_pins()[package]}"'
+
 ENABLED = """
   variables {
     enable_scheduled_governance        = true
@@ -166,11 +175,15 @@ def _old_workspace_file() -> str:
             pytest.fail(message)
         pytest.skip(message)
     assert 'resource "databricks_job" "scheduled_governance"' in shown.stdout
-    # The dependency pin came later (python-hcl2 8 breaks the scripts); a job
-    # deployed before it gets one in-place update to its dependency list, which
-    # is not the move under test, so the old root gets the same pin.
+    # The dependency pins came later; a job deployed before them gets one
+    # in-place update to its dependency list, which is not the move under test,
+    # so the old root gets the same pins.
     assert '"python-hcl2"' in shown.stdout
-    return shown.stdout.replace('"python-hcl2"', '"python-hcl2>=7.3.1,<8"')
+    return (shown.stdout
+            .replace('"python-hcl2"', _pin("python-hcl2"))
+            .replace('"databricks-sdk"', _pin("databricks-sdk"))
+            .replace('"pyyaml"', _pin("pyyaml"))
+            .replace('"requests"', _pin("requests")))
 
 
 def test_existing_job_is_never_destroyed_or_recreated(tmp_path):

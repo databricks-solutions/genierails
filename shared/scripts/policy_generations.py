@@ -125,6 +125,7 @@ from governance_policies import (  # noqa: E402
     TAG_KEY, model_fingerprint, parse_treatment_value, replace_sql_library,
     sql_library_block,
 )
+from scripts.state_layout import StateError  # noqa: E402
 
 APPLY_STAGES = ("create", "tighten", "switch", "restore", "retire", "abandon")
 REBIND_STAGES = ("rebind-protect", "rebind-access")
@@ -697,13 +698,11 @@ def classified_violations(plan: dict, stage: str, allowed_policy_deletes=frozens
     return problems
 
 
-def _state_grant_keys(layer_dir: Path) -> set[str]:
+def _state_grant_keys(env_dir: Path, env_name: str) -> set[str]:
     """``<grant resource>|<key>`` grants recorded before Terraform refresh."""
-    state_file = layer_dir / "terraform.tfstate"
-    try:
-        state = json.loads(state_file.read_text())
-    except (OSError, ValueError):
-        return set()
+    from scripts.state_layout import state_json
+
+    state = state_json(env_dir, env_name, "data_access") or {}
     return {
         f"{resource.get('name')}|{instance.get('index_key')}"
         for resource in state.get("resources") or []
@@ -717,9 +716,9 @@ def _state_grant_keys(layer_dir: Path) -> set[str]:
     }
 
 
-def _pregrant_business_creates_held_by_state(plan: dict, layer_dir: Path) -> list[str]:
+def _pregrant_business_creates_held_by_state(plan: dict, env_dir: Path, env_name: str) -> list[str]:
     """Business grant creates caused by refresh dropping objects that state still records."""
-    recorded = _state_grant_keys(layer_dir)
+    recorded = _state_grant_keys(env_dir, env_name)
     held = []
     for change in plan.get("resource_changes") or []:
         actions = (change.get("change") or {}).get("actions") or []
@@ -736,7 +735,7 @@ def _plan_stage_json(env_name: str, layer_dir: Path, stage: str, plan_file: Path
     plan = _plan_json(env_name, layer_dir, stage, plan_file)
     if stage not in {"create", "tighten", "switch", "restore", "retire", "abandon"}:
         return plan, []
-    held = _pregrant_business_creates_held_by_state(plan, layer_dir)
+    held = _pregrant_business_creates_held_by_state(plan, layer_dir.parent, env_name)
     if not held:
         return plan, []
     plan = _plan_json(env_name, layer_dir, stage, plan_file, f"-var=held_access_grants={json.dumps(held)}")
@@ -1567,7 +1566,7 @@ def main(argv: list[str] | None = None) -> int:
             print(desired_generation(args.env_dir)["fingerprint"])
             return 0
         return run_hook(args.stage)
-    except (StageError, OSError, ValueError) as exc:
+    except (StageError, OSError, StateError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

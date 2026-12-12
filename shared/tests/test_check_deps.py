@@ -19,6 +19,7 @@ import hcl2
 import pytest
 
 from scripts import check_deps
+from scripts import hcl2_guard
 
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ROOT / "shared"
@@ -31,6 +32,15 @@ INSTALL = f"install the pinned set with: python3 -m pip install -r {SHARED / 're
 def test_the_preflight_checks_exactly_the_runtime_manifest():
     assert check_deps.pinned() == {"python-hcl2": "7.3.1", "databricks-sdk": "0.150.0", "pyyaml": "6.0.3"}
     assert check_deps.missing() == []
+
+
+def test_python_hcl2_manifest_pin_stays_below_8_and_runtime_rejects_8(monkeypatch):
+    assert check_deps.pinned()["python-hcl2"].split(".", 1)[0] == "7"
+    assert hcl2_guard.PIN.endswith(",<8")
+
+    monkeypatch.setattr(hcl2_guard, "installed_version", lambda: "8.0.0")
+    with pytest.raises(hcl2_guard.Hcl2VersionError, match="unsupported"):
+        hcl2_guard.assert_supported_hcl2()
 
 
 def test_the_preflight_names_a_package_that_is_not_installed(tmp_path):

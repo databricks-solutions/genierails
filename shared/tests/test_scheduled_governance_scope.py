@@ -40,6 +40,15 @@ LEGACY_JOB = ('governance_mode = "legacy"\n' + ENABLED
               + 'scheduled_governance_config_source = "/Volumes/main/governance/genierails/envs"\n')
 
 
+def _lock_pins():
+    return {m.group(1).lower(): m.group(2) for m in
+            re.finditer(r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)", (SHARED / "requirements.lock").read_text(), re.M)}
+
+
+def _pin(package: str) -> str:
+    return f'"{package}=={_lock_pins()[package]}"'
+
+
 def _refusal(env):
     return (f"ERROR: envs/{env}/env.auto.tfvars: enable_scheduled_governance = true is not supported in "
             "deterministic mode (GenieRails creates the scheduled-governance job only for legacy envs). "
@@ -252,7 +261,14 @@ def test_legacy_job_plans_unchanged_against_the_base_commit(tmp_path):
             pytest.fail(message)
         pytest.skip(message)
     harness = tmp_path / "harness"
-    for name, text in (("base", shown.stdout),
+    # The scheduled job's dependency defaults were pinned later; keep this
+    # regression test about job shape, not the one-time dependency update.
+    base = (shown.stdout
+            .replace('"python-hcl2>=7.3.1,<8"', _pin("python-hcl2"))
+            .replace('"databricks-sdk"', _pin("databricks-sdk"))
+            .replace('"pyyaml"', _pin("pyyaml"))
+            .replace('"requests"', _pin("requests")))
+    for name, text in (("base", base),
                        ("current", (SHARED / "roots/data_access/scheduled_governance.tf").read_text())):
         (harness / name).mkdir(parents=True)
         (harness / name / "scheduled_governance.tf").write_text(text)

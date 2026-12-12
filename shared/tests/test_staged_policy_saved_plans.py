@@ -32,10 +32,70 @@ def _runner_log(h) -> list[str]:
     return path.read_text().splitlines() if path.is_file() else []
 
 
+def _without_refresh_drift_probe(calls: list[str]) -> list[str]:
+    """Saved-plan apply may refresh-plan once to detect principal drift before applying."""
+    kept: list[str] = []
+    probes: list[tuple[str, str]] = []
+    pending_plan: str | None = None
+    for line in calls:
+        if line.startswith("plan "):
+            words = line.split()
+            out = next((word.removeprefix("-out=") for word in words if word.startswith("-out=")), "")
+            if "-var=policy_stage=create" in words and out.endswith("/refresh-drift.tfplan"):
+                if pending_plan is not None:
+                    raise AssertionError(f"refresh-drift probe planned twice before show: {calls}")
+                pending_plan = out
+                continue
+            if "refresh-drift.tfplan" in line:
+                raise AssertionError(f"refresh-drift probe plan must be a create-stage plan: {calls}")
+        if line.startswith("show -json ") and line.removeprefix("show -json ").endswith("/refresh-drift.tfplan"):
+            shown = line.removeprefix("show -json ")
+            if pending_plan is None or shown != pending_plan:
+                raise AssertionError(f"refresh-drift probe show without matching create plan: {calls}")
+            probes.append((pending_plan, shown))
+            pending_plan = None
+            continue
+        kept.append(line)
+    if pending_plan is not None:
+        raise AssertionError(f"refresh-drift probe plan without show: {calls}")
+    if len(probes) > 1:
+        raise AssertionError(f"refresh-drift probe ran more than once: {calls}")
+    return kept
+
+
 def _plan(h, tmp_path, name="plan") -> tuple[Path, dict]:
     out = tmp_path / name
     assert h.controller().plan(out) == 0
     return out, json.loads((out / spa.PHASES_FILE).read_text())
+
+
+def test_refresh_drift_probe_filter_exposes_injected_apply_plan():
+    calls = [
+        "plan -input=false -var=policy_stage=create -out=/tmp/x/refresh-drift.tfplan",
+        "show -json /tmp/x/refresh-drift.tfplan",
+        "apply-plan /tmp/x/refresh-drift.tfplan",
+    ]
+
+    filtered = _without_refresh_drift_probe(calls)
+    assert filtered == ["apply-plan /tmp/x/refresh-drift.tfplan"]
+    with pytest.raises(AssertionError):
+        assert not [line for line in filtered if line.startswith(("apply-plan", "plan"))]
+
+
+@pytest.mark.parametrize("calls", [
+    ["plan -input=false -var=policy_stage=switch -out=/tmp/x/refresh-drift.tfplan"],
+    ["plan -input=false -out=/tmp/x/refresh-drift.tfplan"],
+    ["show -json /tmp/x/refresh-drift.tfplan"],
+    [
+        "plan -input=false -var=policy_stage=create -out=/tmp/x/refresh-drift.tfplan",
+        "show -json /tmp/x/refresh-drift.tfplan",
+        "plan -input=false -var=policy_stage=create -out=/tmp/y/refresh-drift.tfplan",
+        "show -json /tmp/y/refresh-drift.tfplan",
+    ],
+])
+def test_refresh_drift_probe_filter_rejects_unexpected_probe_shapes(calls):
+    with pytest.raises(AssertionError):
+        _without_refresh_drift_probe(calls)
 
 
 def test_plan_applies_nothing_and_leaves_the_journal_alone(harness, tmp_path):
@@ -66,7 +126,8 @@ def test_a_saved_plan_that_changes_nothing_is_not_applied(harness, tmp_path):
     out, _phases = _plan(harness, tmp_path)
     before = len(_runner_log(harness))
     assert harness.controller().apply_saved(out) == 0
-    assert not [line for line in _runner_log(harness)[before:] if line.startswith(("apply-plan", "plan"))]
+    calls = _without_refresh_drift_probe(_runner_log(harness)[before:])
+    assert not [line for line in calls if line.startswith(("apply-plan", "plan"))]
 
 
 def test_a_policy_change_takes_one_manifest_per_changing_phase(harness, tmp_path):
@@ -141,7 +202,7 @@ def test_hooks_never_plan_or_apply_anything_but_the_saved_plan(harness, tmp_path
     out, phases = _plan(harness, tmp_path)
     before = len(_runner_log(harness))
     assert harness.controller().apply_saved(out) == spa.MORE_PHASES
-    calls = _runner_log(harness)[before:]
+    calls = _without_refresh_drift_probe(_runner_log(harness)[before:])
     assert calls == [f"apply-plan {out / phases['steps'][0]['file']}"], calls
 
 
