@@ -90,10 +90,11 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-if __package__:  # imported as scripts.<name>
-    from . import _shared_path
-else:  # run by path: python3 shared/scripts/<name>.py
-    import _shared_path
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
 _shared_path.ensure()
 
 try:

@@ -3,8 +3,9 @@
 Imported both flat (``import state_layout``) and as ``scripts.state_layout``,
 one file becomes two module objects: their globals diverge and a monkeypatch
 on one misses code that uses the other. Code under shared/ imports its
-siblings as ``scripts.<name>`` (or relatively, inside the package); only the
-run-by-path branch of the scripts/_shared_path.py bootstrap imports flat.
+siblings as ``scripts.<name>`` (or relatively, inside the package), and the
+scripts/_shared_path.py bootstrap itself is only ever imported as
+``scripts._shared_path``: a script run by path puts shared/ on sys.path first.
 """
 import ast
 import json
@@ -54,7 +55,7 @@ def _flat_sibling_imports(path: Path) -> list[str]:
         else:
             continue
         found += [f"{path.relative_to(SHARED)}:{node.lineno}: {name}" for name in names
-                  if name.split(".")[0] in SIBLINGS and name != "_shared_path"]
+                  if name.split(".")[0] in SIBLINGS]
     return found
 
 
@@ -63,6 +64,13 @@ def test_shared_code_never_imports_a_scripts_sibling_flat():
     paths = [p for p in SHARED.rglob("*.py")
              if not {"tests", "legacy", "__pycache__"} & set(p.relative_to(SHARED).parts)]
     found = [hit for path in sorted(paths) for hit in _flat_sibling_imports(path)]
+    assert found == []
+
+
+def test_nothing_imports_the_bootstrap_flat():
+    paths = [p for p in SHARED.rglob("*.py") if "__pycache__" not in p.parts]
+    found = [hit for path in sorted(paths) for hit in _flat_sibling_imports(path)
+             if hit.endswith((": _shared_path", ": _shared_path.ensure"))]
     assert found == []
 
 
@@ -84,7 +92,8 @@ def test_entry_points_load_each_module_once(mode):
     assert _loaded_twice(mode, str(SHARED), *ENTRY_POINTS) == []
 
 
-BOOTSTRAPPED = sorted(p.name for p in SCRIPTS.glob("*.py") if "    import _shared_path\n" in p.read_text())
+BOOTSTRAPPED = sorted(p.name for p in SCRIPTS.glob("*.py")
+                      if "from scripts import _shared_path" in p.read_text() and p.name != "_shared_path.py")
 REAL_RUNS = ["check_env.py", "release_gate.py", "move_scheduled_job.py", "commit_envs.py"]
 
 # Reports, as the interpreter exits, every module loaded under both x and scripts.x.
@@ -120,3 +129,41 @@ def test_a_real_by_path_run_loads_each_module_once(script, tmp_path):
     subprocess.run([sys.executable, str(SCRIPTS / script), "--help"], cwd=tmp_path, env=env,
                    capture_output=True, text=True, timeout=120)
     assert json.loads(out.read_text()) == []
+
+
+# Several scripts' module code run by path in ONE interpreter, then the bootstrap
+# module object is inspected: one object, a consistent identity, reloadable, picklable.
+_ONE_INTERPRETER = """
+import gc, importlib, json, pickle, runpy, sys, types
+scripts_dir, helper_file, scripts = sys.argv[1], sys.argv[2], sys.argv[3:]
+sys.path[0] = scripts_dir
+for script in scripts:
+    runpy.run_path(script, run_name="__by_path_probe__")
+import scripts._shared_path as helper
+objects = [o for o in gc.get_objects() if isinstance(o, types.ModuleType)
+           and getattr(o, "__file__", None) == helper_file]
+report = {"objects": len(objects), "name": helper.__name__, "spec": helper.__spec__.name,
+          "func_module": helper.ensure.__module__,
+          "pairs": sorted(n for n in sys.modules if "scripts." + n in sys.modules)}
+try:
+    importlib.reload(helper)
+    report["reload"] = "ok"
+except Exception as exc:
+    report["reload"] = repr(exc)
+try:
+    pickle.loads(pickle.dumps(helper.ensure))
+    report["pickle"] = "ok"
+except Exception as exc:
+    report["pickle"] = repr(exc)
+print(json.dumps(report))
+"""
+
+
+def test_scripts_run_by_path_in_one_interpreter_share_one_bootstrap_module():
+    result = subprocess.run([sys.executable, "-I", "-c", _ONE_INTERPRETER, str(SCRIPTS),
+                             str(SCRIPTS / "_shared_path.py"), *(str(SCRIPTS / s) for s in REAL_RUNS)],
+                            cwd=SHARED.parent.parent, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.splitlines()[-1]) == {
+        "objects": 1, "name": "scripts._shared_path", "spec": "scripts._shared_path",
+        "func_module": "scripts._shared_path", "pairs": [], "reload": "ok", "pickle": "ok"}
