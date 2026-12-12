@@ -1,5 +1,6 @@
 """Compare dry runs to a frozen main fixture, without Git history or local envs."""
 
+import hashlib
 import os
 import re
 import shutil
@@ -11,6 +12,7 @@ import pytest
 
 ROOT = Path(__file__).parents[2]
 BASELINE = Path(__file__).parent / "fixtures" / "Makefile.shared.2804b3c"
+BASELINE_2804B3C_SHA256 = "797622ba711d7cde33bb068ec242651cc551b1d4cf9130706062158e7729ffb7"
 TARGETS = (
     ("setup", "dev"),
     ("generate", "dev"),
@@ -55,6 +57,56 @@ EXPECTED_HELPER_CALLS = (
     ('$(_MAKE_HELPERS) migrate-state-workspace-cleanup', 1),
 )
 
+BASELINE_COMPAT_PATCHES = (
+    (
+        "migrate-state shell hardening prefix added by this PR",
+        '\t@$(_DRY_RUN_GUARD); if [ -n "$$GENIERAILS_STATE_DIR" ]',
+        '\t@set -e -o pipefail; state_list() { layer="$$1"; env_name="$$2"; '
+        'if ! "$(ROOT_RUNNER)" "$$layer" "$$env_name" state-list 2>/dev/null; then '
+        'echo "ERROR: terraform state list failed for $$layer" >&2; return 1; fi; }; '
+        '$(_DRY_RUN_GUARD); if [ -n "$$GENIERAILS_STATE_DIR" ]',
+    ),
+    (
+        "workspace move filter extracted to make_helpers with escaped address matching",
+        (
+            "python3 -c 'import re,sys; pattern=sys.argv[1]; [print(line.strip()) for line in sys.stdin "
+            "if re.match(pattern, line.strip())]' \"^$${old}(\\\\[|$$)\""
+        ),
+        'python3 "$(SHARED_ROOT)/scripts/make_helpers.py" migrate-state-workspace-move "$$old"',
+    ),
+)
+
+STATE_LIST_COMPAT_PATCHES = (
+    (
+        '"$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-list 2>/dev/null | '
+        'python3 -c \'import re,sys; [print(line.strip()) for line in sys.stdin '
+        'if re.match(r"^databricks_group\\\\.groups\\\\[", line.strip())]\''
+    ),
+    (
+        '"$(ROOT_RUNNER)" account $(ACCOUNT_ENV) state-list 2>/dev/null | '
+        'python3 -c \'import re,sys; [print(line.strip()) for line in sys.stdin '
+        'if re.match(r"^databricks_group_member\\\\.members\\\\[", line.strip())]\''
+    ),
+    (
+        '"$(ROOT_RUNNER)" data_access $(ENV) state-list 2>/dev/null | '
+        'python3 -c \'import re,sys; [print(line.strip()) for line in sys.stdin '
+        'if re.match(r"^module\\.data_access\\.databricks_tag_policy\\.policies\\\\[", line.strip())]\''
+    ),
+    '"$(ROOT_RUNNER)" workspace $(ENV) state-list 2>/dev/null | python3 "$(SHARED_ROOT)/scripts/make_helpers.py" migrate-state-workspace-move "$$old"',
+    (
+        '"$(ROOT_RUNNER)" workspace $(ENV) state-list 2>/dev/null | '
+        'python3 -c \'import re,sys; pattern=r"^(databricks_tag_policy\\\\.policies|'
+        'databricks_entity_tag_assignment\\\\.assignments|time_sleep\\\\.wait_for_tag_propagation|'
+        'databricks_grant\\\\.(terraform_sp_manage_catalog|catalog_access)|'
+        'null_resource\\\\.deploy_masking_functions|databricks_policy_info\\\\.policies|'
+        'module\\\\.workspace\\\\.(databricks_tag_policy\\\\.policies|'
+        'databricks_entity_tag_assignment\\\\.assignments|time_sleep\\\\.wait_for_tag_propagation|'
+        'databricks_grant\\\\.(terraform_sp_manage_catalog|catalog_access)|'
+        'null_resource\\\\.deploy_masking_functions|databricks_policy_info\\\\.policies))"; '
+        '[print(line.strip()) for line in sys.stdin if re.match(pattern, line.strip())]\''
+    ),
+)
+
 
 def _write_env(env_dir: Path, name: str) -> None:
     env_dir.mkdir(parents=True)
@@ -88,6 +140,22 @@ def _tree(path: Path, makefile: str) -> Path:
     return cloud
 
 
+def _baseline_for_current_comparison() -> str:
+    """Apply only the documented migrate-state dry-run deltas to the frozen fixture."""
+    text = BASELINE.read_text()
+    for label, before, after in BASELINE_COMPAT_PATCHES:
+        assert text.count(before) == 1, label
+        text = text.replace(before, after)
+    for before in STATE_LIST_COMPAT_PATCHES:
+        state_list_call, filter_call = before.split(" | ", 1)
+        state_list_call = state_list_call.replace('"$(ROOT_RUNNER)" ', "state_list ", 1)
+        state_list_call = state_list_call.replace(" state-list 2>/dev/null", "")
+        after = state_list_call + " | " + filter_call
+        assert text.count(before) == 1, before
+        text = text.replace(before, after)
+    return text
+
+
 def _dry_run(make: str, cloud: Path, target: str, selected_env: str) -> str:
     env = {key: value for key, value in os.environ.items() if key not in {"MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS"}}
     result = subprocess.run(
@@ -105,12 +173,12 @@ def _without_helper_implementation(text: str, cloud: Path) -> str:
     # Invocation spelling is checked separately, including every argument.
     # Here only the surrounding dry-run shell and messages are compared.
     text = re.sub(
-        r'python3 "[^"]*/scripts/make_helpers\.py" [^;&|\n]+',
+        r'python3 "[^"]*/scripts/make_helpers\.py" (?:(?:"(?:[^"\\]|\\.)*"|[^;&|"\n])+)',
         "<MAKE_HELPER>",
         text,
     )
     text = re.sub(
-        r"python3 -c '(?:[^']|'\\'')*'(?: [^;&|\n]+)?",
+        r"python3 -c '(?:[^']|'\\'')*'(?: (?:(?:\"(?:[^\"\\]|\\.)*\")|[^;&|\"\n])*)?",
         "<INLINE_HELPER>",
         text,
     )
@@ -127,12 +195,20 @@ def test_every_extracted_call_site_has_expected_subcommand_and_arguments():
         assert current.count(invocation) == count, invocation
 
 
+def test_frozen_main_fixture_matches_2804b3c_blob():
+    fixture = BASELINE.read_bytes()
+    assert hashlib.sha256(fixture).hexdigest() == BASELINE_2804B3C_SHA256
+    blob = subprocess.check_output(["git", "show", "2804b3c:shared/Makefile.shared"], cwd=ROOT)
+    assert hashlib.sha256(blob).hexdigest() == BASELINE_2804B3C_SHA256
+    assert fixture == blob
+
+
 @pytest.mark.parametrize("make", MAKE_COMMANDS)
 @pytest.mark.parametrize(("target", "selected_env"), TARGETS)
 def test_key_target_dry_run_matches_frozen_main(tmp_path, make, target, selected_env):
     if make is None or not Path(make).is_file():
         pytest.skip("requested make implementation is not installed")
-    baseline = _tree(tmp_path / "baseline", BASELINE.read_text())
+    baseline = _tree(tmp_path / "baseline", _baseline_for_current_comparison())
     current = _tree(tmp_path / "current", (ROOT / "shared/Makefile.shared").read_text())
     assert _without_helper_implementation(
         _dry_run(make, current, target, selected_env), current

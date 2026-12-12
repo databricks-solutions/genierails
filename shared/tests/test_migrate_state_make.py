@@ -50,6 +50,24 @@ module.workspace.null_resource.deploy_masking_functions
 module.data_access.databricks_entity_tag_assignment.assignments["owned-elsewhere"]
 """
 
+MIGRATED_ACCOUNT_STATE = """\
+module.account.databricks_group.groups["admins"]
+module.account.databricks_group_member.members["admins|alice"]
+module.account.databricks_tag_policy.policies["pii"]
+"""
+
+MIGRATED_DATA_ACCESS_STATE = """\
+module.data_access.databricks_entity_tag_assignment.assignments["pii|catalog.schema.table.column"]
+module.data_access.databricks_grants.catalog["catalog"]
+"""
+
+MIGRATED_WORKSPACE_STATE = """\
+module.workspace.data.databricks_group.existing["admins"]
+module.workspace.databricks_sql_endpoint.warehouse[0]
+module.workspace.null_resource.genie_space_create
+module.workspace.databricks_permissions.sql_endpoint["warehouse"]
+"""
+
 EXPECTED_CALLS = [
     'account account state-mv databricks_group.groups["admins"] module.account.databricks_group.groups["admins"]',
     "account account state-mv databricks_group.groups[0] module.account.databricks_group.groups[0]",
@@ -98,7 +116,13 @@ def _write_envs(cloud: Path) -> None:
     (data_access / "terraform.tfstate").write_text("{}")
 
 
-def _write_runner(tmp_path: Path, account: str, data_access: str, workspace: str) -> tuple[Path, Path]:
+def _write_runner(
+    tmp_path: Path,
+    account: str,
+    data_access: str,
+    workspace: str,
+    fail_state_list_layer: str | None = None,
+) -> tuple[Path, Path]:
     fixtures = tmp_path / "fixtures"
     fixtures.mkdir()
     (fixtures / "account.txt").write_text(account)
@@ -114,19 +138,31 @@ def _write_runner(tmp_path: Path, account: str, data_access: str, workspace: str
         "env_name=$2\n"
         "command=$3\n"
         "shift 3\n"
-        "if [ \"$command\" = state-list ]; then cat \"$fixtures/$layer.txt\"; exit 0; fi\n"
-        "case \"$command\" in state-mv|state-rm|import) printf '%s\\n' \"$layer $env_name $command $*\" >> \"$log\";; esac\n"
+        f"fail_state_list_layer={fail_state_list_layer or ''}\n"
+        "if [ \"$command\" = state-list ]; then\n"
+        "  if [ \"$layer\" = \"$fail_state_list_layer\" ]; then echo \"terraform state list boom\" >&2; exit 23; fi\n"
+        "  cat \"$fixtures/$layer.txt\"; exit 0\n"
+        "fi\n"
+        "printf '%s\\n' \"$layer $env_name $command $*\" >> \"$log\"\n"
     )
     runner.chmod(0o755)
     return runner, log
 
 
-def _run_migrate_state(make: str, tmp_path: Path, account: str, data_access: str, workspace: str, shared: Path = SHARED_ROOT):
+def _run_migrate_state(
+    make: str,
+    tmp_path: Path,
+    account: str,
+    data_access: str,
+    workspace: str,
+    shared: Path = SHARED_ROOT,
+    fail_state_list_layer: str | None = None,
+):
     if make is None or not Path(make).is_file():
         pytest.skip("requested make implementation is not installed")
     cloud = tmp_path / "cloud"
     _write_envs(cloud)
-    runner, log = _write_runner(tmp_path, account, data_access, workspace)
+    runner, log = _write_runner(tmp_path, account, data_access, workspace, fail_state_list_layer)
     result = subprocess.run(
         [
             make,
@@ -160,6 +196,29 @@ def test_migrate_state_empty_state_has_no_destructive_calls(make, tmp_path):
     result, calls = _run_migrate_state(make, tmp_path, "", "", "")
 
     assert result.returncode == 0, result.stdout + result.stderr
+    assert calls == []
+
+
+@pytest.mark.parametrize("make", MAKE_COMMANDS)
+def test_migrate_state_already_migrated_state_is_idempotent(make, tmp_path):
+    result, calls = _run_migrate_state(
+        make,
+        tmp_path,
+        MIGRATED_ACCOUNT_STATE,
+        MIGRATED_DATA_ACCESS_STATE,
+        MIGRATED_WORKSPACE_STATE,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert calls == []
+
+
+@pytest.mark.parametrize("make", MAKE_COMMANDS)
+def test_migrate_state_reports_state_list_failure(make, tmp_path):
+    result, calls = _run_migrate_state(make, tmp_path, "", "", "", fail_state_list_layer="account")
+
+    assert result.returncode != 0
+    assert "ERROR: terraform state list failed for account" in result.stderr
     assert calls == []
 
 
