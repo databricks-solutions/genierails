@@ -89,6 +89,10 @@ current version is in [`shared/VERSION`](shared/VERSION).
 
 ### Changed
 
+- **GitHub sample workflow action pins** now include setup-terraform v4, which
+  runs on Node 24. Self-hosted runners used with the sample workflows may need
+  a runner upgrade before they can run that action.
+
 - **Scheduled governance job dependencies are exact pins.** Existing
   environments with `enable_scheduled_governance = true` will see a one-time
   in-place update of `databricks_job.scheduled_governance[0]` on their next

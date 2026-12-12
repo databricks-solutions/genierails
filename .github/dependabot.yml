@@ -1,6 +1,13 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: "/"
+    directories:
+      - "/"
+      - "/aws/.github/workflows"
+      - "/azure/.github/workflows"
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        group-by: dependency-name
+        patterns: ["*"]

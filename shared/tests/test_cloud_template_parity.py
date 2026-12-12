@@ -22,9 +22,17 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
+
+def _sample_paths(root: Path) -> list[str]:
+    return sorted(
+        str(p.relative_to(root))
+        for p in (*root.glob(".github/workflows/*.yml"), *root.glob(".github/workflows/*.yaml"),
+                  *root.glob("azure-pipelines/*.yml"), *root.glob("azure-pipelines/*.yaml"))
+    )
+
+
 SAMPLES = sorted(
-    str(p.relative_to(ROOT / "aws"))
-    for p in (*(ROOT / "aws").glob(".github/workflows/*.yml"), *(ROOT / "aws").glob("azure-pipelines/*.yml"))
+    _sample_paths(ROOT / "aws")
 )
 
 # Lines allowed to differ, per sample. "aws" lists the aws copy's lines as
@@ -34,7 +42,6 @@ CLOUD_SPECIFIC: dict[str, dict[str, set[str]]] = {
         "aws": {
             "# The \"dev\" environment's variables (the dev deployer and dev state role):",
             "#   DEV_DEPLOYER_CLIENT_ID  DEV_STATE_ROLE_ARN  DEV_STATE_REGION",
-            "      - uses: aws-actions/configure-aws-credentials@v4",
             "          role-to-assume: ${{ vars.DEV_STATE_ROLE_ARN }}",
             "          aws-region: ${{ vars.DEV_STATE_REGION }}",
         },
@@ -46,7 +53,6 @@ CLOUD_SPECIFIC: dict[str, dict[str, set[str]]] = {
             "      ARM_CLIENT_ID: ${{ vars.DEV_STATE_CLIENT_ID }}",
             "      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}",
             "      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}",
-            "      - uses: azure/login@v2",
             "          client-id: ${{ vars.DEV_STATE_CLIENT_ID }}",
             "          tenant-id: ${{ vars.AZURE_TENANT_ID }}",
             "          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}",
@@ -83,6 +89,17 @@ CLOUD_SPECIFIC: dict[str, dict[str, set[str]]] = {
             "                    ARM_USE_AZUREAD: true",
             "                    ARM_SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)",
         },
+    },
+}
+
+CLOUD_SPECIFIC_PATTERNS: dict[str, dict[str, tuple[re.Pattern[str], ...]]] = {
+    ".github/workflows/dev-rehearse.yml": {
+        "aws": (
+            re.compile(r"^\s+- uses: aws-actions/configure-aws-credentials@[0-9a-f]{40} # v\d+(\.\d+)*$"),
+        ),
+        "azure": (
+            re.compile(r"^\s+- uses: azure/login@[0-9a-f]{40} # v\d+(\.\d+)*$"),
+        ),
     },
 }
 
@@ -130,20 +147,27 @@ def _differing_lines(aws_text: str, azure_text: str) -> tuple[list[str], list[st
 
 
 def test_every_sample_ships_for_both_clouds():
-    azure = sorted(
-        str(p.relative_to(ROOT / "azure"))
-        for p in (*(ROOT / "azure").glob(".github/workflows/*.yml"), *(ROOT / "azure").glob("azure-pipelines/*.yml"))
-    )
+    azure = _sample_paths(ROOT / "azure")
     assert SAMPLES and SAMPLES == azure
     assert set(CLOUD_SPECIFIC) <= set(SAMPLES)
+    assert set(CLOUD_SPECIFIC_PATTERNS) <= set(SAMPLES)
 
 
 @pytest.mark.parametrize("sample", SAMPLES)
 def test_cloud_copies_differ_only_in_cloud_specific_lines(sample):
     only_aws, only_azure = _differing_lines((ROOT / "aws" / sample).read_text(), (ROOT / "azure" / sample).read_text())
     allowed = CLOUD_SPECIFIC.get(sample, {"aws": set(), "azure": set()})
-    drifted_aws = [line for line in only_aws if line not in {_to_azure(a) for a in allowed["aws"]}]
-    drifted_azure = [line for line in only_azure if line not in allowed["azure"]]
+    patterns = CLOUD_SPECIFIC_PATTERNS.get(sample, {"aws": (), "azure": ()})
+    drifted_aws = [
+        line for line in only_aws
+        if line not in {_to_azure(a) for a in allowed["aws"]}
+        and not any(p.fullmatch(line) for p in patterns["aws"])
+    ]
+    drifted_azure = [
+        line for line in only_azure
+        if line not in allowed["azure"]
+        and not any(p.fullmatch(line) for p in patterns["azure"])
+    ]
     assert not drifted_aws and not drifted_azure, (
         f"aws/{sample} and azure/{sample} have drifted. Make the same change in both copies "
         f"(or pin genuinely cloud-specific lines in CLOUD_SPECIFIC).\n"
@@ -151,12 +175,18 @@ def test_cloud_copies_differ_only_in_cloud_specific_lines(sample):
     )
 
 
-@pytest.mark.parametrize("sample", sorted(CLOUD_SPECIFIC))
+@pytest.mark.parametrize("sample", sorted(set(CLOUD_SPECIFIC) | set(CLOUD_SPECIFIC_PATTERNS)))
 def test_pinned_cloud_specific_lines_still_exist(sample):
     """A stale pin would let that line drift unnoticed later, so each one must still differ."""
     only_aws, only_azure = _differing_lines((ROOT / "aws" / sample).read_text(), (ROOT / "azure" / sample).read_text())
-    assert {_to_azure(a) for a in CLOUD_SPECIFIC[sample]["aws"]} <= set(only_aws)
-    assert CLOUD_SPECIFIC[sample]["azure"] <= set(only_azure)
+    allowed = CLOUD_SPECIFIC.get(sample, {"aws": set(), "azure": set()})
+    assert {_to_azure(a) for a in allowed["aws"]} <= set(only_aws)
+    assert allowed["azure"] <= set(only_azure)
+    patterns = CLOUD_SPECIFIC_PATTERNS.get(sample, {"aws": (), "azure": ()})
+    for pattern in patterns["aws"]:
+        assert sum(1 for line in only_aws if pattern.fullmatch(line)) == 1
+    for pattern in patterns["azure"]:
+        assert sum(1 for line in only_azure if pattern.fullmatch(line)) == 1
 
 
 @pytest.mark.parametrize("site", CLOUD_NAME_SITES)

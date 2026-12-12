@@ -78,7 +78,7 @@ jobs:
       DATABRICKS_AUTH_TYPE: github-oidc
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
 
@@ -109,20 +109,20 @@ jobs:
             exit 1
           }
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
 
       - name: Install dependencies
         run: pip install -r ../shared/requirements-dev.txt
 
-      # Pinned by commit (v3.1.2), with the Terraform the repository's CI tests.
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      # Pinned by commit (v4.0.1), with the Terraform the repository's CI tests.
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: "1.11.4"
           terraform_wrapper: false
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ vars.DEV_STATE_ROLE_ARN }}
           aws-region: ${{ vars.DEV_STATE_REGION }}
@@ -149,7 +149,7 @@ jobs:
       # For the record only: release-plan trusts a receipt only in the store
       # that wrote it, and the prod workflow doesn't download this.
       - name: Publish the rehearsal receipt (informational)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: genierails-dev-receipt-aws-${{ github.sha }}
           path: ${{ runner.temp }}/genierails-state/aws/dev/receipts/rehearse/
