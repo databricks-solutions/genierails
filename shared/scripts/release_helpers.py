@@ -27,7 +27,11 @@ def column_mask_policies(env_dir: Path) -> list[str]:
 
 
 SHARED = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SHARED))  # verify_effective_access: the spec verify-access runs
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 
 def _refuse(env: str, reason: str) -> int:
@@ -151,7 +155,7 @@ def require_mask_proof(env_dir: Path, env: str, key: str, spec: str,
 
 def access_summary(env_dir: Path) -> list[str]:
     """What a deterministic release granted, by mode; never claims access nothing grants."""
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    _shared_path.ensure()
     from table_readers import _load_hcl, agents, normalize
 
     cfg = _load_hcl(env_dir / "env.auto.tfvars")

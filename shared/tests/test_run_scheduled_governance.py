@@ -12,7 +12,6 @@ import hcl2
 import pytest
 
 SCRIPTS_DIR = Path(__file__).parent.parent / "scripts"
-sys.path.insert(0, str(SCRIPTS_DIR))
 
 import run_scheduled_governance as rsg  # noqa: E402
 

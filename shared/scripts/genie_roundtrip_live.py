@@ -20,8 +20,11 @@ import time
 from pathlib import Path
 
 SHARED = Path(__file__).resolve().parents[1]
-if str(SHARED) not in sys.path:
-    sys.path.insert(0, str(SHARED))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 from scripts.agent_ownership import AgentError, SPACE_API, changed_fields, payload_from_response, render  # noqa: E402
 

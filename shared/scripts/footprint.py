@@ -7,6 +7,11 @@ import argparse
 import importlib
 from pathlib import Path
 
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+
 try:
     from hcl2_guard import import_hcl2
 except ModuleNotFoundError:  # imported as scripts.footprint
@@ -15,11 +20,7 @@ except ModuleNotFoundError:  # imported as scripts.footprint
 
 def load_env_config(env_dir: str | Path) -> dict:
     """envs/<env>/env.auto.tfvars with the per-agent files merged in (shared/agent_files.py)."""
-    import sys
-
-    shared = str(Path(__file__).resolve().parents[1])
-    if shared not in sys.path:
-        sys.path.insert(0, shared)
+    _shared_path.ensure()
     from agent_files import AgentFileError, merged_config
 
     try:

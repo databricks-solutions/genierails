@@ -17,9 +17,6 @@ from pathlib import Path
 import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
-for _path in (SHARED, SHARED / "scripts"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
 
 import generate_abac  # noqa: E402
 from governance_policies import build_model  # noqa: E402

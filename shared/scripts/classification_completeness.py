@@ -13,8 +13,11 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 SHARED = Path(__file__).resolve().parents[1]
-if str(SHARED) not in sys.path:
-    sys.path.insert(0, str(SHARED))  # run by path from make: `scripts.` imports need shared/
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 from scripts.hcl2_guard import import_hcl2  # noqa: E402
 

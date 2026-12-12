@@ -22,8 +22,11 @@ import sys
 from pathlib import Path
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
-if str(SHARED_ROOT) not in sys.path:
-    sys.path.insert(0, str(SHARED_ROOT))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 from scripts.resolve_env_config import WAREHOUSE_ID_RE, resolve_warehouse
 

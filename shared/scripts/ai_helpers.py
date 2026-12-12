@@ -46,9 +46,11 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 SHARED_ROOT = Path(__file__).resolve().parents[1]
-for _path in (SHARED_ROOT, SHARED_ROOT / "scripts"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 from scripts.hcl2_guard import import_hcl2  # noqa: E402
 from model_defaults import DEFAULT_MODELS  # noqa: E402

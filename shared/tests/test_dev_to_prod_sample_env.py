@@ -606,8 +606,6 @@ def test_untracked_existing_schema_names_the_per_clone_state_file_to_copy(tmp_pa
 # Genie agent whose title matches exactly, so a fixed sample name let a second
 # repo on a shared prod workspace take over the first repo's prod agent.
 def test_sample_agent_name_is_derived_from_the_dev_catalog():
-    import sys
-    sys.path.insert(0, str(ROOT / "shared"))
     from agent_files import check_name
 
     assert not hasattr(sample, "SAMPLE_AGENT")

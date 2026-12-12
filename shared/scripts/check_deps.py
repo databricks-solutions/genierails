@@ -16,7 +16,11 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 from dependencies import RUNTIME_REQUIREMENTS, install_hint  # noqa: E402
 from hcl2_guard import Hcl2VersionError, assert_supported_hcl2  # noqa: E402

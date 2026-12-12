@@ -312,8 +312,6 @@ def test_a_root_file_that_cannot_be_parsed_refuses(tmp_path, name, text):
 def test_every_shipped_root_parses_and_declares_its_runner_variables():
     # The runner parses each root with python-hcl2 on every run; a root it
     # can't parse refuses every command, so the shipped ones must parse.
-    import sys
-    sys.path.insert(0, str(RUNNER.parent))
     from state_layout import RUNNER_VARS, declared_runner_vars
     roots = RUNNER.parents[1] / "roots"
     assert declared_runner_vars(roots / "workspace") == [

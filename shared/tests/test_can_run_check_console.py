@@ -10,7 +10,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -18,7 +17,6 @@ import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED / "roots" / "workspace"
-sys.path.insert(0, str(SHARED / "scripts"))
 
 import coverage_gate as cg  # noqa: E402
 from tests.terraform_helpers import TIMEOUT, shared_copy, skip_if_providers_unavailable  # noqa: E402

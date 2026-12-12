@@ -19,8 +19,6 @@ import pytest
 
 SHARED = Path(__file__).parents[1]
 ROOT = SHARED.parent
-sys.path.insert(0, str(SHARED))
-sys.path.insert(0, str(SHARED / "scripts"))
 
 from scripts import coverage_fix, migration  # noqa: E402
 import classification_completeness  # noqa: E402

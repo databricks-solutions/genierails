@@ -7,7 +7,6 @@ import argparse
 import datetime as dt
 import json
 import os
-import sys
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -15,7 +14,11 @@ from pathlib import Path
 SHARED = Path(__file__).resolve().parents[1]
 UTC = dt.timezone.utc
 PST = dt.timezone(dt.timedelta(hours=-8))
-sys.path.insert(0, str(SHARED))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 from mask_library import SQL_BODIES, sql_body  # noqa: E402
 
 # The Statement Execution API opens a fresh session per call, so a separate

@@ -24,7 +24,11 @@ from pathlib import Path
 
 ADDRESS = "databricks_job.scheduled_governance"
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 import state_layout  # noqa: E402
 
 

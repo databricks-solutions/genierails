@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from split_abac_config import (
     build_account_config,
     build_data_access_config,

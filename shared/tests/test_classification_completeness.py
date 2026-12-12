@@ -1,12 +1,10 @@
 import json
 import sys
 import time
-from pathlib import Path
 
 import pytest
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import classification_completeness as cc
 
 

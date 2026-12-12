@@ -21,7 +21,11 @@ from pathlib import Path
 import hcl2
 
 SHARED_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SHARED_ROOT))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 from generate_abac import (  # noqa: E402
     _find_bracket_section,

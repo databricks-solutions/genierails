@@ -27,8 +27,11 @@ from pathlib import Path
 from typing import Callable
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
-if str(SHARED_ROOT) not in sys.path:
-    sys.path.insert(0, str(SHARED_ROOT))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 
 def _top_level_list_span(text: str, key: str, opener: str = "[") -> tuple[int, int, int] | None:
@@ -149,7 +152,7 @@ def live_policy_lister(
     unavailable_reason = ""
     unavailable = auth_path is None or not auth_path.is_file()
     if auth_path is not None:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        _shared_path.ensure()
         from auth_configured import AuthStatus, auth_status
         status = auth_status(auth_path)
         unavailable = status is not AuthStatus.CONFIGURED

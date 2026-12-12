@@ -10,12 +10,9 @@ returns rows that tie on the ORDER BY key in no fixed order across principals.
 import hashlib
 import json
 import re
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import verify_effective_access as vea  # noqa: E402
 from verify_effective_access import (  # noqa: E402

@@ -1,7 +1,5 @@
 from pathlib import Path
-import sys
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 from auth_configured import AuthStatus, auth_configured, auth_status, workspace_client  # noqa: E402
 from hcl2_guard import Hcl2VersionError  # noqa: E402
 

@@ -1,10 +1,8 @@
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 
 SCRIPTS_DIR = Path(__file__).parent.parent / "scripts"
-sys.path.insert(0, str(SCRIPTS_DIR))
 
 from warehouse_utils import DEFAULT_WAREHOUSE_NAME, select_warehouse  # noqa: E402
 

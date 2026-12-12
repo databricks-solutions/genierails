@@ -39,6 +39,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+
 STATE_DIR_ENV = "GENIERAILS_STATE_DIR"
 CONFIG_NAME = "remote_state.hcl"
 MOVED_MARKER = ".state-moved"
@@ -771,7 +776,7 @@ def migrate(env_dir: Path, env: str) -> int:
     if not state_dir_setting():
         raise StateError("set GENIERAILS_STATE_DIR before migrating")
     root = state_root(env_dir, create=True)
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    _shared_path.ensure()
     import environment_lock
 
     target = root / env
@@ -852,7 +857,7 @@ def ci_allowed(env_dir: Path, env: str, expected_cloud_dir: Path, cloud_root: Pa
             return False
     if os.environ.get("GENIERAILS_MAKE_GOALS", "").split() == ["rehearse"]:
         return True
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    _shared_path.ensure()
     import environment_lock
 
     return environment_lock.held_by_ancestor(canonical) == "rehearse"

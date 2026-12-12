@@ -4,7 +4,11 @@ import sys
 import os
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 from scripts.hcl2_guard import import_hcl2  # noqa: E402
 from agent_files import AgentFileError, merged_config  # noqa: E402
 from deterministic_governance import validate_config  # noqa: E402

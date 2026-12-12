@@ -20,8 +20,8 @@ from types import SimpleNamespace
 import hcl2
 import pytest
 
-from shared.scripts import check_env
-from shared.scripts.exposure_token import ENV_VAR as EXPOSURE_TOKEN_ENV, mint as mint_exposure_token
+from scripts import check_env
+from scripts.exposure_token import ENV_VAR as EXPOSURE_TOKEN_ENV, mint as mint_exposure_token
 
 
 def _legacy(text: str) -> str:
@@ -1117,7 +1117,7 @@ FIRST_LIVE_STEP = {"rehearse": "custom_masks.py live-check", "release-plan": "re
 
 def _make_gated(repo, tmp_path, target, env):
     """make <target> ENV=<env>, first live step stubbed (the deployer SP's auth file is written first)."""
-    from shared.tests import script_stubs
+    from tests import script_stubs
 
     log = tmp_path / "live-steps.log"
     recorder = tmp_path / "live-step"
@@ -1341,7 +1341,7 @@ def test_an_external_shared_refuses_rehearse_before_anything(repo, tmp_path, sta
 
 @pytest.mark.parametrize("state", ["clean", "untracked", "not-a-git-tree"])
 def test_receipts_and_provenance_use_the_same_engine_test_as_clean_check(repo, tmp_path, state):
-    from shared.scripts import release_gate as rg
+    from scripts import release_gate as rg
 
     outside = _external_shared(repo, tmp_path, git_tree=state != "not-a-git-tree")
     if state == "untracked":
@@ -1368,7 +1368,7 @@ def _plant(repo, rel):
 
 
 def test_a_normal_clone_with_caches_is_clean(repo):
-    from shared.scripts import release_gate as rg
+    from scripts import release_gate as rg
 
     _vendor_shared(repo)
     _ignore(repo, CACHE_IGNORES)
@@ -1382,7 +1382,7 @@ def test_a_normal_clone_with_caches_is_clean(repo):
 
 
 def test_sample_setup_state_record_location_allows_rehearse_clean_check(repo):
-    from shared.scripts import release_gate as rg
+    from scripts import release_gate as rg
 
     _vendor_shared(repo)
     script = repo / "shared/examples/dev_to_prod/setup_sample_env.py"
@@ -1404,7 +1404,7 @@ def test_sample_setup_state_record_location_allows_rehearse_clean_check(repo):
 
 
 def test_legacy_sample_state_under_shared_refuses_rehearse_clean_check(repo):
-    from shared.scripts import release_gate as rg
+    from scripts import release_gate as rg
 
     _vendor_shared(repo)
     old_record = repo / "shared/examples/dev_to_prod/.dev_to_prod_sample_env.json"
@@ -1426,7 +1426,7 @@ def test_legacy_sample_state_under_shared_refuses_rehearse_clean_check(repo):
     ("scripts/account-admin.aws.env", "*.env\n"),    # any suffix: deny by default
 ])
 def test_any_other_ignored_file_under_shared_refuses(repo, planted, pattern):
-    from shared.scripts import release_gate as rg
+    from scripts import release_gate as rg
 
     _vendor_shared(repo)
     _ignore(repo, CACHE_IGNORES + pattern)

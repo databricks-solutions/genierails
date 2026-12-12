@@ -142,8 +142,11 @@ if not sys.stdout.line_buffering:
 
 SCRIPT_DIR  = Path(__file__).resolve().parent
 MODULE_ROOT = SCRIPT_DIR.parent          # …/genie/shared/
-if str(MODULE_ROOT) not in sys.path:
-    sys.path.insert(0, str(MODULE_ROOT))  # CI runs this by path; `scripts.` imports need shared/
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 _default_cloud = os.environ.get("CLOUD_PROVIDER", "aws").lower()
 CLOUD_ROOT  = Path(os.environ.get("CLOUD_ROOT", MODULE_ROOT.parent / _default_cloud))
 

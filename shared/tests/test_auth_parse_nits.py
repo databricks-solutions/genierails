@@ -13,9 +13,6 @@ import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
 SCRIPTS = SHARED / "scripts"
-for _path in (SHARED, SCRIPTS):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
 
 from scripts import release_gate as rg  # noqa: E402
 

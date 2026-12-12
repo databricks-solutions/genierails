@@ -15,14 +15,12 @@ import os
 import signal
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).parents[2]
 SHARED_ROOT = ROOT / "shared"
-sys.path.insert(0, str(SHARED_ROOT))
 
 import agent_files  # noqa: E402
 from genie_space_placeholder import agent_files_placeholder_errors  # noqa: E402
@@ -270,7 +268,6 @@ def test_check_links_passes_a_normal_env_and_ignores_other_names(tmp_path):
 
 
 def test_promote_never_writes_through_a_broken_destination_link(tmp_path, capsys):
-    sys.path.insert(0, str(SHARED_ROOT / "scripts"))
     import agent_promote
 
     dev, prod = tmp_path / "envs/dev", tmp_path / "envs/prod"

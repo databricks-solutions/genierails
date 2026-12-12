@@ -338,7 +338,6 @@ def test_direct_promote_refuses_deterministic_destination_without_writing(repo, 
 
 @pytest.mark.parametrize("how", ["env", "makeflags", "cmdline"])
 def test_direct_promote_marker_cannot_be_forged_from_user_inputs(repo, tmp_path, how):
-    sys.path.insert(0, str(SHARED / "scripts"))
     from promote_token import mint
 
     _write_prod(repo, PROD_ENV)
@@ -608,7 +607,6 @@ def test_env_validation_refuses_a_deployer_that_is_not_an_application_id(value):
 
 
 def test_check_copy_gets_no_auth_file(tmp_path):
-    sys.path.insert(0, str(SHARED / "scripts"))
     from check_env import Scratch
 
     cloud = tmp_path / "aws"
@@ -847,7 +845,6 @@ def test_every_promote_refusal_changes_nothing(repo, tmp_path, case):
 
 
 def test_promotion_restore_puts_back_bytes_links_and_removes_additions(tmp_path):
-    sys.path.insert(0, str(SHARED / "scripts"))
     from promotion_txn import restore, snapshot
 
     env = tmp_path / "envs" / "prod"
@@ -947,7 +944,6 @@ def test_every_check_guard_and_transaction_helper_is_non_overridable():
 
 
 def test_the_exposure_token_works_once_and_only_for_its_env(tmp_path, monkeypatch):
-    sys.path.insert(0, str(SHARED / "scripts"))
     from exposure_token import consume, mint
 
     env, other = tmp_path / "prod", tmp_path / "dev"
@@ -971,7 +967,6 @@ def test_the_exposure_token_works_once_and_only_for_its_env(tmp_path, monkeypatc
 
 
 def test_the_promote_to_token_works_once_and_only_for_its_env(tmp_path):
-    sys.path.insert(0, str(SHARED / "scripts"))
     from promote_token import TOKEN_PREFIX, check, consume, mint
 
     env, other = tmp_path / "prod", tmp_path / "dev"
@@ -1210,7 +1205,6 @@ def test_apply_check_passes_when_auth_matches_and_ignores_legacy(tmp_path):
 
 
 def test_promote_to_never_adds_the_deployer_to_a_never_raw_policy(tmp_path):
-    sys.path.insert(0, str(SHARED / "scripts"))
     from remap_generated_config import map_principals
 
     text = ('fgac_policies = [\n  {\n    name = "raw"\n    except_principals = ["t1", "dev-sp"]\n  },\n'
@@ -1324,7 +1318,6 @@ def test_promote_to_accepts_prods_tier_placeholders_and_writes_tiers_through_gro
 
 
 def test_group_keys_rename_bare_and_quoted_keys_and_group_members():
-    sys.path.insert(0, str(SHARED / "scripts"))
     from remap_generated_config import map_group_keys
 
     text = ('groups = {\n  dev_ops = {\n    description = "a = { b }"\n  }\n  "dev x" = { description = "" }\n'

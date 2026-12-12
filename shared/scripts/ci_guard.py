@@ -33,6 +33,11 @@ import sys
 from pathlib import Path
 from typing import Callable, Mapping
 
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+
 CI_MARKERS = ("TF_BUILD", "JENKINS_URL", "GITLAB_CI", "BUILDKITE", "CIRCLECI")
 CI_VALUES = ("true", "1", "yes")
 ERROR = 3
@@ -81,7 +86,7 @@ def apply_allowed(environ: Mapping[str, str] | None = None, *,
 
 def dev_rehearse_allowed(env_dir: Path, env: str, cloud_dir: Path, cloud_root: Path | None) -> bool:
     """state_layout.ci_allowed, as the guard runs it; any error means not allowed."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    _shared_path.ensure()
     try:
         from state_layout import ci_allowed
 

@@ -1,8 +1,6 @@
 import stat
-import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 import run_integration_tests as runner  # noqa: E402
 
 

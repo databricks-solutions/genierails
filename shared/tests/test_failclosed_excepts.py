@@ -5,14 +5,11 @@ injects the error a handler used to swallow and asserts the check now fails
 (and that the happy path is unchanged).
 """
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SHARED))
-sys.path.insert(0, str(SHARED / "scripts"))
 
 import verify_effective_access as vea  # noqa: E402
 from verify_effective_access import EffectiveAccessReport, KeyPick  # noqa: E402

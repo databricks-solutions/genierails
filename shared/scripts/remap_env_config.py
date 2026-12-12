@@ -25,8 +25,11 @@ import sys
 from pathlib import Path
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
-if str(SHARED_ROOT) not in sys.path:
-    sys.path.insert(0, str(SHARED_ROOT))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 from scripts.footprint import (
     FootprintError,
@@ -335,9 +338,7 @@ def _promoted_access_tier_groups(cfg: dict, source_env_dir: str, dest_cfg: dict,
     """Deterministic destinations get the source's tiers through group_map on
     every promotion (decision 8: tiers are promoted governance). Legacy ones
     keep their own tiers on re-promote and are seeded from the source initially."""
-    shared_root = str(Path(__file__).resolve().parent.parent)
-    if shared_root not in sys.path:
-        sys.path.insert(0, shared_root)
+    _shared_path.ensure()
     from access_tier_groups import persisted_access_tier_groups, promoted_lines, render
 
     try:

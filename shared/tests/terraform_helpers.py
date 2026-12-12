@@ -122,7 +122,5 @@ def tf_init(cwd: Path, *args: str, env: dict) -> subprocess.CompletedProcess:
 
 def is_masking_rekey(plan_output: str) -> bool:
     """Whether every masking_functions change in Terraform's plan output is a checkout path."""
-    import sys
-    sys.path.insert(0, str(SHARED / "scripts"))
     from masking_replace_note import is_rekey
     return is_rekey(plan_output.splitlines())

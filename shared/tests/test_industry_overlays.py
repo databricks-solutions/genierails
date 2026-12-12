@@ -11,13 +11,10 @@ Tests cover:
 
 No Databricks, LLM, or Terraform dependency required.
 """
-import sys
-from pathlib import Path
 
 import pytest
 import yaml
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from generate_abac import load_industry_overlays, build_prompt, INDUSTRIES_DIR
 from validate_abac import (

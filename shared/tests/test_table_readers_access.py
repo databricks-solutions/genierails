@@ -26,7 +26,6 @@ from tests import script_stubs
 
 SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED.parent
-sys.path.insert(0, str(SHARED))
 
 import table_readers as tr  # noqa: E402
 from governed_tables_record import committed_agent_tables  # noqa: E402
@@ -653,7 +652,6 @@ def test_raw_exempt_principals_never_include_everyone(everyone):
 
 @pytest.mark.parametrize("everyone", ["account users", "Users"])
 def test_promotion_refuses_to_substitute_an_everyone_exempt(everyone):
-    sys.path.insert(0, str(SHARED / "scripts"))
     from remap_generated_config import PromotionError, map_principals
 
     hcl = '    except_principals = ["dev_raw", "dev_etl"]\n'
@@ -698,7 +696,6 @@ def test_promotion_with_an_everyone_exempt_writes_nothing(tmp_path):
 
 
 def test_promoted_policy_principals_go_through_group_map(tmp_path):
-    sys.path.insert(0, str(SHARED / "scripts"))
     from remap_generated_config import map_principals
 
     hcl = ('  {\n    to_principals    = ["dev_partial"]\n    except_principals = ["dev_raw", "dev_etl", "sp-1"]\n  }\n')

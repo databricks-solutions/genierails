@@ -24,8 +24,6 @@ import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED.parent
-sys.path.insert(0, str(SHARED))
-sys.path.insert(0, str(SHARED / "scripts"))
 
 import verify_effective_access as vea  # noqa: E402
 from verify_effective_access import (  # noqa: E402

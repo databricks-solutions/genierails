@@ -54,8 +54,11 @@ import time
 from pathlib import Path
 
 SHARED = Path(__file__).resolve().parents[1]
-if str(SHARED) not in sys.path:
-    sys.path.insert(0, str(SHARED))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 WORK_DIR = Path.cwd()
 TAG_POLICY_UPDATE_ATTEMPTS = 3

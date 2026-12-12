@@ -14,14 +14,12 @@ env proves every runtime file is ignored and every committed file is tracked.
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).parents[2]
 SHARED = ROOT / "shared"
-sys.path.insert(0, str(SHARED))
 
 from scripts import customer_gitignore as cg  # noqa: E402
 from scripts.release_gate import _is_input  # noqa: E402

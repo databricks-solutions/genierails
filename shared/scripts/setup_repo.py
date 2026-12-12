@@ -64,9 +64,11 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 SHARED = Path(__file__).resolve().parents[1]
-for _path in (SHARED, SHARED / "scripts"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
+if __package__:  # imported as scripts.<name>
+    from . import _shared_path
+else:  # run by path: python3 shared/scripts/<name>.py
+    import _shared_path
+_shared_path.ensure()
 
 from scripts.ci_guard import in_ci  # noqa: E402
 from scripts.customer_gitignore import _is_upstream  # noqa: E402

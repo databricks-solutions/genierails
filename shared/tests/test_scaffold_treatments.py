@@ -14,7 +14,6 @@ from tag_vocabulary import TagVocabularyRegistry
 from treatment_derivation import derive_treatment_model, load_treatment_config
 
 SCRIPTS = Path(__file__).parents[1] / "scripts"
-sys.path.insert(0, str(SCRIPTS))
 import scaffold_treatments as scaffold_module  # noqa: E402
 import derive_assignments as derive_module  # noqa: E402
 from scaffold_treatments import main, scaffold  # noqa: E402
