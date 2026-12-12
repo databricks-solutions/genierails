@@ -18,6 +18,7 @@ New here? Start in the [project overview](../../README.md#get-started): **govern
 - **[Deployment machine](deployment-machine.md)** — releasing prod in v1: persistent checkout, `GENIERAILS_STATE_DIR`, locks, `release-plan` and `release`.
 - **[Architecture](architecture.md)** — layers, artifact ownership, config files, Genie agent lifecycle.
 - **[Access](access.md)** — `table_readers`, `acl_groups`, `group_map`, the deployer SP.
+- **[Security and operational risks](security-and-operational-risks.md)** — the deployment SP's privileges and controls; Terraform steps that run outside state (drift, Python at destroy, destroy order).
 - **[Scheduled governance](scheduled-governance.md)** — scheduling maintain and the audits yourself; the legacy-only (deprecated) scheduled job.
 
 ### Customize
