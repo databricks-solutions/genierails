@@ -16,6 +16,7 @@ from generate_abac import (  # noqa: E402
     strip_draft_genie_acl_fields,
     strip_multi_space_legacy_genie_keys,
 )
+from scripts.check_pure_move import SPLIT_MODULES  # noqa: E402
 from scripts.split_abac_config import (  # noqa: E402
     build_data_access_config,
     build_workspace_config,
@@ -495,7 +496,10 @@ genie_space_configs = { Pay = { title = "Pay", acl_groups = ["pay_g"] } HR = { t
 
 
 def test_no_acl_path_reads_previous_workspace_output():
-    generator = (SHARED / "generate_abac.py").read_text()
+    # generate_abac.py and the modules split out of it.
+    generator = "".join(
+        (SHARED / f"{name}.py").read_text() for name in ("generate_abac", *SPLIT_MODULES)
+    )
     cli = (SHARED / "scripts/derive_genie_acls.py").read_text()
     makefile = (SHARED / "Makefile.shared").read_text()
     forbidden = ("_workspace_acl_hints", "canonical_workspace", "--canonical-workspace", "--ignore-explicit")

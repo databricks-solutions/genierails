@@ -1868,7 +1868,9 @@ def test_strip_native_source_assignments_keeps_single_treatment(tmp_path):
 
 
 def test_initial_and_retry_paths_share_authoritative_pipeline_wiring():
-    source = inspect.getsource(generate_abac.main)
+    # The initial path and the retry path, split out of main() into these phases.
+    source = (inspect.getsource(generate_abac._autofix_model_draft)
+              + inspect.getsource(generate_abac._semantic_check_with_retry))
     assert source.count("authoritative_classification=classification_source is not None") == 2
     assert source.count("derive_and_finalize_treatments(") == 2
 
