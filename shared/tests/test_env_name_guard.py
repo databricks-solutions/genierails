@@ -11,16 +11,14 @@ already applied (saved_settings.ENV_NAME).
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
 MAKEFILE = SHARED / "Makefile.shared"
-sys.path.insert(0, str(SHARED / "scripts"))
 
-from saved_settings import ENV_NAME  # noqa: E402
+from scripts.saved_settings import ENV_NAME  # noqa: E402
 
 pytestmark = pytest.mark.skipif(shutil.which("make") is None, reason="make not installed")
 

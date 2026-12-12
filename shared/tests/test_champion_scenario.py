@@ -19,11 +19,9 @@ from pathlib import Path
 import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SHARED / "scripts"))
-sys.path.insert(0, str(SHARED))
 
-import run_integration_tests as rit  # noqa: E402
-import run_parallel_tests as rpt  # noqa: E402
+from scripts import run_integration_tests as rit  # noqa: E402
+from scripts import run_parallel_tests as rpt  # noqa: E402
 from access_tier_groups import persist_access_tier_groups  # noqa: E402
 from scripts import environment_lock as env_lock  # noqa: E402
 

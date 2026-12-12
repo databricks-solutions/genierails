@@ -10,22 +10,23 @@ optional third argument) sets allow_identity_catalog_map = true.
 Usage:
     python validate_catalog_map.py <source_env_dir> <dest_catalog_map> [<dest_env_dir>]
 """
-import importlib
 import sys
 import os
 
 from pathlib import Path
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
-if str(SHARED_ROOT) not in sys.path:
-    sys.path.insert(0, str(SHARED_ROOT))
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
 
 from scripts.footprint import FootprintError, resolve_footprint
 
 try:
-    from hcl2_guard import import_hcl2
-except ModuleNotFoundError:
-    import_hcl2 = importlib.import_module("scripts.hcl2_guard").import_hcl2
+    from scripts.hcl2_guard import import_hcl2
 except ImportError:
     print("ERROR: python-hcl2 required")
     sys.exit(2)

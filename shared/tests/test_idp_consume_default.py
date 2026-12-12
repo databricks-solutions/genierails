@@ -18,7 +18,6 @@ from pathlib import Path
 import hcl2
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import generate_abac
 from generate_abac import (

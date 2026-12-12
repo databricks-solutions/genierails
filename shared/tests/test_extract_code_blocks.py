@@ -1,10 +1,6 @@
 """Tests for extract_code_blocks() — LLM response parsing."""
 
-import sys
-from pathlib import Path
 
-# Allow imports from shared/
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from generate_abac import extract_code_blocks
 
 

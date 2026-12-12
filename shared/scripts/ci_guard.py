@@ -33,6 +33,13 @@ import sys
 from pathlib import Path
 from typing import Callable, Mapping
 
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
+
 CI_MARKERS = ("TF_BUILD", "JENKINS_URL", "GITLAB_CI", "BUILDKITE", "CIRCLECI")
 CI_VALUES = ("true", "1", "yes")
 ERROR = 3
@@ -81,9 +88,8 @@ def apply_allowed(environ: Mapping[str, str] | None = None, *,
 
 def dev_rehearse_allowed(env_dir: Path, env: str, cloud_dir: Path, cloud_root: Path | None) -> bool:
     """state_layout.ci_allowed, as the guard runs it; any error means not allowed."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
-        from state_layout import ci_allowed
+        from scripts.state_layout import ci_allowed
 
         return ci_allowed(env_dir, env, cloud_dir, cloud_root)
     except Exception:

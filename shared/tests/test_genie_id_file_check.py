@@ -11,7 +11,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -21,9 +20,8 @@ from tests import script_stubs
 SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED.parent
 SCRIPT = SHARED / "scripts" / "genie_adopt_preflight.py"
-sys.path.insert(0, str(SHARED / "scripts"))
 
-import genie_adopt_preflight as pf  # noqa: E402
+from scripts import genie_adopt_preflight as pf  # noqa: E402
 
 
 def _legacy(text: str) -> str:

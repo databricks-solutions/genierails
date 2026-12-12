@@ -1981,8 +1981,7 @@ class EffectiveAccessVerifier:
         if self.warehouse_id:
             return self.warehouse_id
         if self.admin_only:
-            sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
-            from warehouse_utils import select_warehouse
+            from scripts.warehouse_utils import select_warehouse
 
             chosen = select_warehouse([w for w in self.admin_ws.warehouses.list() if w.id])
             if chosen is not None:

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Exit successfully when workspace OAuth M2M credentials are non-placeholder values."""
 
-import importlib
 import sys
 from enum import Enum
 from pathlib import Path
 
-try:
-    from hcl2_guard import Hcl2VersionError, import_hcl2
-except ModuleNotFoundError:  # imported as scripts.auth_configured
-    _hcl2_guard = importlib.import_module("scripts.hcl2_guard")
-    Hcl2VersionError = _hcl2_guard.Hcl2VersionError
-    import_hcl2 = _hcl2_guard.import_hcl2
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
+
+from scripts.hcl2_guard import Hcl2VersionError, import_hcl2  # noqa: E402
 
 HCL2_VERSION_ERROR_EXIT = 4
 

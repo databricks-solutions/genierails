@@ -1,0 +1,50 @@
+# GenieRails is run from a checkout, by path (`python3 shared/scripts/x.py` from
+# make, Terraform local-exec, the scheduled governance job and CI); nothing has
+# to be pip-installed for that. This file gives the code under shared/ one
+# version (shared/VERSION), one import layout and one pytest configuration.
+#
+# Import layout: shared/ and shared/scripts are the import roots. Code imports
+# `scripts.<name>` (the regular package shared/scripts) or a top-level shared/
+# module by name (`import group_map`); scripts/_shared_path.py is the one
+# bootstrap that puts both roots on sys.path when a script is run by path.
+#
+# Optional: `python3 -m pip install -e .` makes the same modules importable from
+# any directory (setuptools adds shared/ to sys.path). Runtime dependencies stay
+# in shared/requirements.txt (hash-pinned in shared/requirements.lock) and are
+# read from that file here, not duplicated.
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "genierails"
+description = "Unity Catalog ABAC governance and Genie Space tooling for Databricks"
+readme = "README.md"
+license = { file = "LICENSE.md" }
+requires-python = ">=3.10"
+dynamic = ["version", "dependencies"]
+
+[tool.setuptools.dynamic]
+version = { file = "shared/VERSION" }
+dependencies = { file = "shared/requirements.txt" }
+
+[tool.setuptools]
+package-dir = { "" = "shared" }
+packages = ["scripts", "scripts.cloud_providers", "scripts.e2e"]
+py-modules = [
+    "abac_autofix_genie", "abac_autofix_policies", "abac_autofix_sql", "abac_autofix_tags",
+    "abac_constants", "abac_ddl", "abac_delta", "abac_deterministic", "abac_genie_import",
+    "abac_groups", "abac_llm", "abac_next_steps", "abac_overlays", "abac_spaces", "abac_tfvars",
+    "access_tier_groups", "agent_files", "deploy_masking_functions", "deployer_identity",
+    "deterministic_governance", "evidence_report", "function_registry", "generate_abac",
+    "genie_space_placeholder", "governance_policies", "governed_tables_record", "group_map",
+    "hcl_text", "mask_library", "masking_sql_blocks", "model_defaults", "never_raw",
+    "sensitivity_source", "sql_tokenizer", "table_readers", "tag_vocabulary",
+    "treatment_derivation", "validate_abac", "verify_effective_access", "walkthrough_marker",
+]
+
+[tool.pytest.ini_options]
+# The same two import roots scripts/_shared_path.py gives a script run by path,
+# so `pytest` works from the repo root and from shared/ alike.
+pythonpath = ["shared", "shared/scripts"]
+testpaths = ["shared/tests"]

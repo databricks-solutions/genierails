@@ -56,8 +56,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 SHARED = Path(__file__).resolve().parents[1]
-if str(SHARED) not in sys.path:
-    sys.path.insert(0, str(SHARED))
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
 
 import agent_files  # noqa: E402
 from agent_files import AgentFileError  # noqa: E402
@@ -725,7 +729,7 @@ def delete_ack_key(env: str, key: str) -> str:
 
 
 def _ack_keys(env_dir: Path, env: str) -> set[str]:
-    from ack_file import AckFileError, parse_file
+    from scripts.ack_file import AckFileError, parse_file
 
     path = Path(env_dir) / "ack.txt"
     if not path.is_file():

@@ -22,12 +22,10 @@ import pytest
 from tests.terraform_helpers import TIMEOUT, shared_copy, skip_if_providers_unavailable, tf
 
 SHARED = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SHARED))
-sys.path.insert(0, str(SHARED / "scripts"))
 
 from generate_abac import _render_fgac_policy_block  # noqa: E402
-import remap_generated_config  # noqa: E402
-from remap_generated_config import (  # noqa: E402
+from scripts import remap_generated_config  # noqa: E402
+from scripts.remap_generated_config import (  # noqa: E402
     live_policy_lister,
     read_state_policy_keys,
     remap_hcl,

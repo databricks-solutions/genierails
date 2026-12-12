@@ -282,9 +282,7 @@ def test_import_argv_parses_as_terraform_parses_it(tmp_path, layout):
 # *_override.tf, .tf.json forms) never reaches the configuration.
 
 def _runner_var_names() -> tuple[str, ...]:
-    import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-    from state_layout import RUNNER_VARS as names
+    from scripts.state_layout import RUNNER_VARS as names
     return names
 
 
