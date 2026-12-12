@@ -34,6 +34,11 @@ ADO_SAMPLES = sorted(ROOT.glob("*/azure-pipelines/*.yml"))
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+PINNED_SAMPLE_ACTIONS = {
+    "actions/checkout",
+    "actions/setup-python",
+    "actions/upload-artifact",
+}
 
 
 # -- expression contexts (docs: "Context availability") ----------------------
@@ -388,6 +393,27 @@ def test_samples_pin_the_sdk_and_terraform_the_repository_ci_uses():
     assert problems == []
     pins = re.findall(r"^databricks-sdk==\d+\.\d+\.\d+$", (ROOT / "shared/requirements.txt").read_text(), re.M)
     assert len(pins) == 1, pins
+
+
+def test_github_samples_do_not_float_repository_actions():
+    problems = []
+    for path in GITHUB_SAMPLES:
+        workflow = yaml.safe_load(path.read_text())
+        for job in workflow["jobs"].values():
+            for step in job.get("steps", []):
+                uses = step.get("uses", "")
+                action = uses.split("@", 1)[0]
+                if action in PINNED_SAMPLE_ACTIONS and re.search(r"@v\d+(?:\b|$)", uses):
+                    problems.append(f"{path.relative_to(ROOT)}: {uses}")
+    assert problems == []
+
+
+def test_dependabot_updates_github_actions_samples():
+    config = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text())
+    github_actions = [u for u in config["updates"] if u["package-ecosystem"] == "github-actions"]
+    covered = {d for update in github_actions for d in update.get("directories", [update.get("directory")])}
+    assert {"/", "/aws", "/azure"} <= covered
+    assert all(update["schedule"]["interval"] == "weekly" for update in github_actions)
 
 
 # -- where each header says the variables live ---------------------------------
