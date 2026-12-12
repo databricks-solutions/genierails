@@ -1,11 +1,7 @@
-.PHONY: help bootstrap-sp bootstrap-pipelines genie-adopt-preflight _guard-root _prepare-env _bootstrap _guarded-bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config _guard-genie-placeholder setup init-env enable-classification generate scaffold-treatments materialize-treatment derive-assignments generate-delta audit-schema validate validate-generated coverage-gate promote plan sync-tags wait-tag-policies apply apply-governance apply-genie import migrate-state destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _prepare-classification _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo
-.PHONY: help _guard-root _prepare-env _bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config setup init-env generate generate-delta audit-schema evidence validate validate-generated promote plan sync-tags wait-tag-policies apply apply-governance apply-genie import migrate-state destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo
-.PHONY: help _guard-root _prepare-env _bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config setup init-env generate generate-delta audit-schema audit-rulebook validate validate-generated promote plan sync-tags wait-tag-policies apply apply-governance apply-genie import migrate-state destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo
-.PHONY: help _guard-root _prepare-env _bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config _guard-not-ci-apply _guard-not-ci-rebind _guard-not-databricks-compute _check-deps setup init-env generate generate-delta audit-schema validate validate-generated coverage-gate rehearse certify promote plan sync-tags _sync-tags-add-only-locked wait-tag-policies apply apply-governance apply-genie import migrate-state migrate-state-dir destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo verify-access _verify-access-gate verify-access-spec verify-access-keys _verify-access-keys-readonly _guard-account-admin-env release release-plan _release-plan-roots _release-manifest maintain ungovern rebuild-governed-tables test-champion _derive-before-exposure _refresh-live-ddl promote-to _external-mask-inventory account-plan _account-plan-locked apply-account check policy-status policy-abandon policy-rebind status next
-
-.PHONY: capture detach-agent split-agent-files suggest-treatment draft-genie-content draft-custom-mask test-custom-mask adopt-custom-mask
+.PHONY: help bootstrap-sp bootstrap-pipelines genie-adopt-preflight _guard-root _prepare-env _bootstrap _guarded-bootstrap _guard-workspace-target _guard-account-config _guard-data-access-config _guard-workspace-config _guard-genie-placeholder setup init-env enable-classification generate scaffold-treatments materialize-treatment derive-assignments generate-delta audit-schema validate validate-generated coverage-gate promote plan sync-tags wait-tag-policies apply apply-governance apply-genie import migrate-state destroy destroy-governance destroy-genie clean clean-all integration-test migrate-root-to-env _prepare-classification _apply-layer _plan-layer _destroy-layer test-unit test-ci test-abac-only test-multi-space-import test-schema-drift test-genie-only test-country-overlay test-aus-bank-demo test-india-bank-demo test-asean-bank-demo evidence audit-rulebook _guard-not-ci-apply _guard-not-ci-rebind _guard-not-databricks-compute _check-deps rehearse certify _sync-tags-add-only-locked migrate-state-dir verify-access _verify-access-gate verify-access-spec verify-access-keys _verify-access-keys-readonly _guard-account-admin-env release release-plan _release-plan-roots _release-manifest maintain ungovern rebuild-governed-tables test-champion _derive-before-exposure _refresh-live-ddl promote-to _external-mask-inventory account-plan _account-plan-locked apply-account check policy-status policy-abandon policy-rebind status next capture detach-agent split-agent-files suggest-treatment draft-genie-content draft-custom-mask test-custom-mask adopt-custom-mask
 
 # ── Variables expected from the including Makefile ──────────────
+override _MAKE_HELPERS = python3 "$(SHARED_ROOT)/scripts/make_helpers.py"
 # SHARED_ROOT  — absolute path to shared/
 # CLOUD_ROOT   — absolute path to aws/ or azure/
 # CLOUD        — "aws" or "azure"
@@ -251,7 +247,7 @@ _prepare-env:
 				cp "$(SHARED_ROOT)/env.auto.tfvars.example" "$$env_dir/env.auto.tfvars" || exit 1; \
 			fi; \
 			if [ "$$env_name" = "$(ACCOUNT_ENV)" ] || [ "$${_SEED_PROMOTION_SETTINGS:-1}" = 0 ]; then \
-				python3 -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); s=p.read_text(); a="# GENIERAILS_DETERMINISTIC_DEFAULTS_BEGIN\n"; b="# GENIERAILS_DETERMINISTIC_DEFAULTS_END\n"; before, rest=s.split(a,1); _, after=rest.split(b,1); p.write_text(before+after.lstrip("\n"))' "$$env_dir/env.auto.tfvars" || exit 1; \
+				python3 "$(SHARED_ROOT)/scripts/make_helpers.py" strip-deterministic-defaults "$$env_dir/env.auto.tfvars" || exit 1; \
 			fi; \
 			if [ "$${_SEED_PROMOTION_SETTINGS:-1}" != 0 ] && [ "$$env_name" != "$(ACCOUNT_ENV)" ] && [ "$$env_name" != "$(DEFAULT_ENV)" ]; then \
 				printf '\n# Promotion source and catalog renames; replace both catalog placeholders.\npromote_from = "$(DEFAULT_ENV)"\ncatalog_map  = { "<$(DEFAULT_ENV)_catalog>" = "<%s_catalog>" }\n' "$$env_name" >> "$$env_dir/env.auto.tfvars" || exit 1; \
@@ -288,7 +284,7 @@ override _PROMOTE_MODE_HINT = echo "       Set governance_mode = \"legacy\" or \
 _guarded-bootstrap:
 	@set -e; \
 	if [ -z "$(_MAKE_DRY_RUN)" ]; then \
-	python3 -c 'import sys; sys.path.insert(0, "$(SHARED_ROOT)"); from scripts.hcl2_guard import assert_supported_hcl2; assert_supported_hcl2()' || exit 1; \
+	$(_MAKE_HELPERS) hcl2-guard || exit 1; \
 	if [ -n "$(and $(filter promote,$(MAKECMDGOALS)),$(strip $(DEST_ENV)))" ]; then \
 		dest_mode="$$($(_GOVERNANCE_MODE_OF) "$(DEST_ENV_DIR)/env.auto.tfvars" 2>/dev/null)" || { echo "ERROR: cannot read governance_mode for destination $(DEST_ENV); refusing make promote." >&2; $(_PROMOTE_MODE_HINT); exit 1; }; \
 		case "$$dest_mode" in legacy) ;; deterministic) $(_PROMOTE_TO_TOKEN) check --env-dir "$(DEST_ENV_DIR)" || { echo "ERROR: make promote SOURCE_ENV=... DEST_ENV=$(DEST_ENV) is refused for deterministic destinations." >&2; echo "       Use: make promote-to ENV=$(DEST_ENV)" >&2; exit 1; } ;; *) echo "ERROR: unsupported governance_mode '$$dest_mode' for destination $(DEST_ENV); refusing make promote." >&2; $(_PROMOTE_MODE_HINT); exit 1 ;; esac; \
@@ -314,12 +310,12 @@ override _WARN_ACCOUNT_RETIRED_FLAG = $(_COVERAGE_GATE) warn-retired-flag --file
 
 _guard-account-config:
 	@cd "$(ACCOUNT_ENV_DIR)" && if [ -f abac.auto.tfvars ]; then \
-		python3 -c 'import sys,hcl2; cfg=hcl2.load(open("abac.auto.tfvars")); bad=[name for name in ("tag_assignments","fgac_policies","genie_space_configs","genie_space_title","genie_space_description","genie_sample_questions","genie_instructions","genie_benchmarks","genie_sql_filters","genie_sql_expressions","genie_sql_measures","genie_join_specs") if cfg.get(name)]; bad and (print("Account config still contains non-account sections: " + ", ".join(bad)), sys.exit(1))'; \
+		$(_MAKE_HELPERS) validate-sections abac.auto.tfvars --message "Account config still contains non-account sections: " $(foreach section,tag_assignments fgac_policies genie_space_configs genie_space_title genie_space_description genie_sample_questions genie_instructions genie_benchmarks genie_sql_filters genie_sql_expressions genie_sql_measures genie_join_specs,--forbid $(section)); \
 	fi
 
 _guard-data-access-config:
 	@cd "$(TARGET_DATA_ACCESS_ENV_DIR)" && if [ -f abac.auto.tfvars ]; then \
-		python3 -c 'import sys,hcl2; cfg=hcl2.load(open("abac.auto.tfvars")); bad=[name for name in ("group_members","tag_policies","genie_space_configs","genie_space_title","genie_space_description","genie_sample_questions","genie_instructions","genie_benchmarks","genie_sql_filters","genie_sql_expressions","genie_sql_measures","genie_join_specs") if cfg.get(name)]; bad and (print("Data-access config still contains non-data-access sections (tag_policies now belong in envs/account): " + ", ".join(bad)), sys.exit(1))'; \
+		$(_MAKE_HELPERS) validate-sections abac.auto.tfvars --message "Data-access config still contains non-data-access sections (tag_policies now belong in envs/account): " $(foreach section,group_members tag_policies genie_space_configs genie_space_title genie_space_description genie_sample_questions genie_instructions genie_benchmarks genie_sql_filters genie_sql_expressions genie_sql_measures genie_join_specs,--forbid $(section)); \
 	fi
 
 # Fail fast while env.auto.tfvars still holds the template's <your-genie-space-id>.
@@ -490,11 +486,11 @@ _guard-workspace-config:
 	@$(_COVERAGE_GATE) warn-retired-flag --env-file "$(ENV_DIR)/env.auto.tfvars" --label "$(_SETUP_ENV_REL)/env.auto.tfvars" || true
 	@python3 "$(SHARED_ROOT)/scripts/validate_env_config.py" "$(ENV_DIR)/env.auto.tfvars"
 	@cd "$(ENV_DIR)" && if [ -f env.auto.tfvars ]; then \
-		python3 -c 'import sys,hcl2; cfg=hcl2.load(open("env.auto.tfvars")); ok = cfg.get("manage_groups", False) is False; ok or print("Workspace env.auto.tfvars must not set manage_groups = true. Manage groups in envs/account instead."); sys.exit(0 if ok else 1)'; \
+		$(_MAKE_HELPERS) manage-groups-false env.auto.tfvars; \
 	fi
 	@$(MAKE) --no-print-directory _guard-genie-placeholder ENV="$(ENV)" ENV_DIR="$(ENV_DIR)"
 	@cd "$(ENV_DIR)" && if [ -f abac.auto.tfvars ]; then \
-		python3 -c 'import sys,hcl2; cfg=hcl2.load(open("abac.auto.tfvars")); bad=[name for name in ("group_members","tag_policies","tag_assignments","fgac_policies") if cfg.get(name)]; bad and (print("Workspace config still contains shared sections: " + ", ".join(bad)), print("Re-run '\''make promote$(if $(filter $(ENV),$(DEFAULT_ENV)),, ENV=$(ENV))'\'' to resplit the generated config."), sys.exit(1))'; \
+		$(_MAKE_HELPERS) validate-sections abac.auto.tfvars --message "Workspace config still contains shared sections: " $(foreach section,group_members tag_policies tag_assignments fgac_policies,--forbid $(section)) --hint "Re-run 'make promote$(if $(filter $(ENV),$(DEFAULT_ENV)),, ENV=$(ENV))' to resplit the generated config."; \
 	fi
 
 # Next steps follow shared/examples/dev_to_prod/README.md. The configured env
@@ -535,17 +531,17 @@ _setup:
 	@gov_only="$$($(_GOVERNANCE_ONLY) "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null)"; \
 	setup_offer=0; $(_COMMIT_ENVS) will-offer --env "$(ENV)" --env-dir "$(ENV_DIR)" --step setup && setup_offer=1; \
 	role="$$($(_RELEASE_GATE) env-role --env-dir "$(ENV_DIR)" --env "$(ENV)" 2>/dev/null)" || role=unknown; \
-	if python3 -c 'import sys,hcl2; c=hcl2.load(open(sys.argv[1])); raise SystemExit(0 if any(str(g).startswith("<") for g in c.get("access_tier_groups",[])) else 1)' "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null; then gov_only=0; fi; \
+	if $(_MAKE_HELPERS) has-access-placeholders "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null; then gov_only=0; fi; \
 	dest_det="$$($(_IS_DETERMINISTIC) "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null)"; det="$$dest_det"; mode_note=""; \
 	if [ "$$role" = promoted ] && [ "$$dest_det" = 1 ]; then \
-		src="$$(python3 -c 'import sys,hcl2; print(hcl2.load(open(sys.argv[1])).get("promote_from") or "dev")' "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null)"; \
+		src="$$($(_MAKE_HELPERS) promote-from "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null)"; \
 		if [ -f "$(CLOUD_ROOT)/envs/$$src/env.auto.tfvars" ]; then \
 			det="$$($(_IS_DETERMINISTIC) "$(CLOUD_ROOT)/envs/$$src/env.auto.tfvars" 2>/dev/null)"; \
 			if [ "$$det" != 1 ]; then mode_note="  Before promote-to: migrate envs/$$src (shared/docs/legacy-migration.md), or set governance_mode = \"legacy\" in $(_SETUP_ENV_REL)/env.auto.tfvars."; fi; \
 		fi; \
 	fi; \
 	deployer_note=""; \
-	if [ "$$det" = 1 ] && ! python3 -c 'import sys,hcl2; sys.path.insert(0, "$(SHARED_ROOT)"); from deployer_identity import validation_errors; sys.exit(1 if validation_errors(hcl2.load(open(sys.argv[1]))) else 0)' "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null; then \
+	if [ "$$det" = 1 ] && ! $(_MAKE_HELPERS) valid-deployer "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null; then \
 		deployer_note="     Then commit that SP's client_id as deployer_principal_id in $(_SETUP_ENV_REL)/env.auto.tfvars (required in deterministic mode; not secret)"; \
 	fi; \
 	access_note="     (grants business SELECT + Genie CAN_RUN once its coverage check passes; no access flag to set)"; \
@@ -613,7 +609,7 @@ _setup:
 		echo ""; \
 		echo "Next steps (dev rehearsal — the walkthrough's Dev section):"; \
 		step=1; \
-		if ! python3 -c 'import sys; sys.path.insert(0, "$(SHARED_ROOT)"); from pathlib import Path; from walkthrough_marker import follows_walkthrough; raise SystemExit(0 if follows_walkthrough(Path("$(ENV_DIR)/env.auto.tfvars")) else 1)'; then \
+		if ! $(_MAKE_HELPERS) follows-walkthrough "$(ENV_DIR)/env.auto.tfvars"; then \
 			echo "  $$step. Start from the walkthrough template (first time only; keep its safety defaults):"; \
 			echo "       cp ../shared/examples/dev_to_prod/env.auto.tfvars.example $(_SETUP_ENV_REL)/env.auto.tfvars"; step=$$((step+1)); \
 		fi; \
@@ -729,7 +725,7 @@ enable-classification: _guard-not-ci-apply _guarded-bootstrap _guard-workspace-t
 			echo "Automatic tagging is on. Wait for class.* tags to appear in Catalog Explorer, then run:"; \
 			echo "  make generate ENV=$(ENV)"; \
 		elif [ "$$($(_IS_DETERMINISTIC) "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null)" = 1 ]; then \
-			src="$$(python3 -c 'import sys,hcl2; print(hcl2.load(open(sys.argv[1])).get("promote_from") or "dev")' "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null)"; \
+			src="$$($(_MAKE_HELPERS) promote-from "$(ENV_DIR)/env.auto.tfvars" 2>/dev/null)"; \
 			echo "Automatic tagging is on. Wait for class.* tags to appear in Catalog Explorer, then run:"; \
 			echo "  make release-plan ENV=$(ENV)   (it reuses $${src:-dev}'s passing rehearsal; only if $${src:-dev} changed since, make rehearse ENV=$${src:-dev} first)"; \
 			echo "  Get that manifest approved, then: make release ENV=$(ENV)"; \
@@ -1024,7 +1020,7 @@ override _COVERAGE_GATE = python3 "$(SHARED_ROOT)/scripts/coverage_gate.py"
 # the gate then fails closed, and Terraform only lets through changes that
 # keep or revoke SELECT / CAN_RUN, so revocation never waits on Unity Catalog.
 _derive-before-exposure:
-	@governance_mode="$$(python3 -c 'import hcl2,sys; print(hcl2.load(open(sys.argv[1])).get("governance_mode", "deterministic"))' "$(ENV_DIR)/env.auto.tfvars")" || exit 1; \
+	@governance_mode="$$($(_GOVERNANCE_MODE_OF) "$(ENV_DIR)/env.auto.tfvars")" || exit 1; \
 	if [ "$$governance_mode" = deterministic ]; then python3 "$(SHARED_ROOT)/scripts/external_mask_inventory.py" --env-dir "$(ENV_DIR)" || exit 1; fi; \
 	mode="$$($(_COVERAGE_GATE) needs-derive --env-dir "$(ENV_DIR)" --apply-flags="$(APPLY_FLAGS)")" || exit 1; \
 	refreshed=1; \
@@ -1072,12 +1068,12 @@ override _ANY_DETERMINISTIC_ENV = $(_RELEASE_GATE) any-deterministic-env --env-d
 
 # 1 when the env is deterministic and configures no agent: governance only.
 # A genie_space_title alone also creates an agent (the legacy single-space path).
-override _GOVERNANCE_ONLY = python3 -c 'import glob,hcl2,os,sys; c=hcl2.load(open(sys.argv[1])); print(int(c.get("governance_mode","deterministic")=="deterministic" and not c.get("genie_spaces") and not c.get("genie_space_id") and not c.get("genie_space_title") and not glob.glob(os.path.join(os.path.dirname(sys.argv[1]),"agents","*.auto.tfvars"))))'
+override _GOVERNANCE_ONLY = $(_MAKE_HELPERS) governance-only
 # 1 when the env is deterministic: CAN_RUN rests on the live agent coverage check.
-override _IS_DETERMINISTIC = python3 -c 'import hcl2,sys; c=hcl2.load(open(sys.argv[1])); print(int(c.get("governance_mode","deterministic")=="deterministic"))'
+override _IS_DETERMINISTIC = $(_MAKE_HELPERS) is-deterministic
 # 1 when the env configures an agent or its workspace state still holds one
 # (read through scripts/state_layout.py, wherever it lives; unreadable counts).
-override _HAS_AGENTS = { python3 "$(SHARED_ROOT)/scripts/state_layout.py" state-json --env-dir "$$(dirname "$(1)")" --env "$$(basename "$$(dirname "$(1)")")" --layer workspace | python3 -c 'import glob,hcl2,json,os,sys; c=hcl2.load(open(sys.argv[1])); s=json.load(sys.stdin) or {}; print(int(bool(c.get("genie_spaces") or c.get("genie_space_id") or c.get("genie_space_title") or glob.glob(os.path.join(os.path.dirname(sys.argv[1]),"agents","*.auto.tfvars")) or any(str(x.get("name","")).startswith("genie_space") for x in s.get("resources",[])))))' "$(1)" 2>/dev/null || echo 1; }
+override _HAS_AGENTS = { python3 "$(SHARED_ROOT)/scripts/state_layout.py" state-json --env-dir "$$(dirname "$(1)")" --env "$$(basename "$$(dirname "$(1)")")" --layer workspace | $(_MAKE_HELPERS) has-agents "$(1)" 2>/dev/null || echo 1; }
 # Live "agent tables covered" check (scripts/agent_coverage.py): run before
 # every deterministic workspace plan/apply; the workspace root reads its result.
 override _AGENT_COVERAGE = python3 "$(SHARED_ROOT)/scripts/agent_coverage.py"
@@ -1098,7 +1094,7 @@ override _GROUP_CHECK = python3 "$(SHARED_ROOT)/group_map.py" check --env-dir "$
 override _GROUP_MAP_RECORD = python3 "$(SHARED_ROOT)/group_map.py" record --env-dir "$(ENV_DIR)" --env "$(ENV)"
 
 # The governance mode of an env.auto.tfvars (deterministic when unset; legacy requires explicit opt-in).
-override _GOVERNANCE_MODE_OF = python3 -c 'import hcl2,sys; print(hcl2.load(open(sys.argv[1])).get("governance_mode", "deterministic"))'
+override _GOVERNANCE_MODE_OF = $(_MAKE_HELPERS) governance-mode
 
 # A deterministic env's data_access layer is applied only through the staged
 # policy controller (create, verify, tighten, switch, verify, retire; see
@@ -1193,7 +1189,7 @@ override _CLASSIFICATION_CHECK = python3 "$(SHARED_ROOT)/scripts/classification_
 override _CUSTOM_MASK_CASES = python3 "$(SHARED_ROOT)/scripts/custom_masks.py" live-check --env-dir "$(ENV_DIR)" --env "$(ENV)"
 
 _external-mask-inventory: _guarded-bootstrap _guard-workspace-target
-	@mode="$$(python3 -c 'import hcl2,sys; print(hcl2.load(open(sys.argv[1])).get("governance_mode", "deterministic"))' "$(ENV_DIR)/env.auto.tfvars")"; \
+	@mode="$$($(_GOVERNANCE_MODE_OF) "$(ENV_DIR)/env.auto.tfvars")"; \
 	if [ "$$mode" = deterministic ]; then \
 		python3 "$(SHARED_ROOT)/scripts/external_mask_inventory.py" --env-dir "$(ENV_DIR)"; \
 	fi
@@ -1214,7 +1210,7 @@ _guard-account-plan-empty:
 	if [ $$status -ne 0 ]; then echo "ERROR: account plan failed." >&2; exit $$status; fi
 
 _apply-account-for-workspace: _guard-not-databricks-compute
-	@mode="$$(python3 -c 'import hcl2,sys; print(hcl2.load(open(sys.argv[1])).get("governance_mode", "deterministic"))' "$(ENV_DIR)/env.auto.tfvars")" || { echo "ERROR: cannot determine governance mode from $(ENV_DIR)/env.auto.tfvars" >&2; exit 1; }; \
+	@mode="$$($(_GOVERNANCE_MODE_OF) "$(ENV_DIR)/env.auto.tfvars")" || { echo "ERROR: cannot determine governance mode from $(ENV_DIR)/env.auto.tfvars" >&2; exit 1; }; \
 	any_det="$$($(_ANY_DETERMINISTIC_ENV))" || exit 1; \
 	if [ "$$mode" = deterministic ] || [ "$$any_det" = 1 ]; then \
 		$(MAKE) --no-print-directory _guard-account-plan-empty ENV="$(ENV)" && $(MAKE) --no-print-directory _sync-tags-add-only-locked ENV="$(ACCOUNT_ENV)" ENV_DIR="$(ACCOUNT_ENV_DIR)"; \
@@ -1585,7 +1581,7 @@ release: _guard-not-ci-apply _guard-genie-placeholder ## Derive, validate, prove
 	$(_ACCESS_CHECK) "make release" || exit 1; \
 	$(_GROUP_CHECK) "make release" || exit 1; \
 	$(_AGENT_OWNERSHIP) check-deletes --env-dir "$(ENV_DIR)" --env "$(ENV)" || exit 1; \
-	mode="$$(python3 -c 'import hcl2,sys; print(hcl2.load(open(sys.argv[1])).get("governance_mode", "deterministic"))' "$(ENV_DIR)/env.auto.tfvars")" || exit 1; \
+	mode="$$($(_GOVERNANCE_MODE_OF) "$(ENV_DIR)/env.auto.tfvars")" || exit 1; \
 	python3 "$(SHARED_ROOT)/scripts/classification_completeness.py" check --env-dir "$(ENV_DIR)" --mode "$$mode" --ack "$(ACK_UNCLASSIFIED)" || exit 1; \
 	key="$$(python3 "$(SHARED_ROOT)/scripts/resolve_env_config.py" verify-key --env-dir "$(ENV_DIR)" --explicit "$(VERIFY_KEY_COLUMN)")" || exit 1; \
 	$(_REQUIRE_MASK_PROOF) || exit 1; \
@@ -1725,7 +1721,7 @@ release-plan: _guard-not-ci-apply _guard-genie-placeholder ## [deterministic] Pl
 	echo "  A pipeline names it explicitly: make release ENV=$(ENV) MANIFEST=$$manifest"
 
 # 1 when the saved data_access phases include a grant step with changes.
-override _SAVED_GRANT_CHANGES = python3 -c 'import json,sys; print(int(any(s.get("phase") == "grant" and s.get("changes") for s in json.load(open(sys.argv[1]))["steps"])))'
+override _SAVED_GRANT_CHANGES = $(_MAKE_HELPERS) saved-grant-changes
 # Saves one plan per root into PLAN_DIR for release-plan. The account plan must
 # be empty (only make apply-account changes the account layer). data_access is
 # planned by the staged policy controller; a staged policy change saves only
@@ -1758,7 +1754,7 @@ _release-plan-roots: _guard-not-databricks-compute
 	fi; \
 	$(_COVERAGE_GATE) run --env-dir "$(ENV_DIR)" --env-name "$(ENV)" --runner "$(ROOT_RUNNER)" $(if $(filter 1,$(VERBOSE)),--verbose,); \
 	GENIERAILS_COVERAGE_GATE_RUNNER="$(ROOT_RUNNER)" $(_STAGED_POLICY) plan --env-dir "$(ENV_DIR)" --env-name "$(ENV)" --out-dir "$$plan_dir/data_access" $(_STAGED_SPEC_FLAGS); \
-	final="$$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["final"]))' "$$plan_dir/data_access/phases.json")"; \
+	final="$$($(_MAKE_HELPERS) json-final "$$plan_dir/data_access/phases.json")"; \
 	env_dir="$(ENV_DIR)"; \
 	if [ "$$governance_only" = 1 ]; then \
 		echo '{"skipped": "governance-only (no agents): GenieRails creates and grants nothing in the workspace layer"}' > "$$plan_dir/workspace.json"; \
@@ -1907,7 +1903,7 @@ _release-manifest: _guard-not-ci-apply
 
 maintain: _guard-not-ci-apply _guard-genie-placeholder ## Reconcile governance (including existing covered SELECT): derive-assignments -> audit-schema -> coverage check -> validate -> audit-rulebook -> apply-governance; never widen past coverage or touch Genie
 	@$(_GUARD_WORKSPACE_ENV); \
-	$(_DRY_RUN_GUARD); export GENIERAILS_RERUN_TARGET=maintain; mode="$$(python3 -c 'import hcl2,sys; print(hcl2.load(open(sys.argv[1])).get("governance_mode", "deterministic"))' "$(ENV_DIR)/env.auto.tfvars")" || exit 1; \
+	$(_DRY_RUN_GUARD); export GENIERAILS_RERUN_TARGET=maintain; mode="$$($(_GOVERNANCE_MODE_OF) "$(ENV_DIR)/env.auto.tfvars")" || exit 1; \
 	if [ "$$mode" = deterministic ]; then $(_DEPLOYER_CHECK) "make maintain" || exit 1; $(_RELEASE_GATE) maintain-check --env-dir "$(ENV_DIR)" --env "$(ENV)" || exit 1; \
 	else $(_LEGACY_GUARD) maintain || exit 1; fi; \
 	if [ "$$mode" = deterministic ]; then $(_EXTERNAL_MASK_INVENTORY) || exit 1; fi; $(call _ENV_LOCK,maintain); \
@@ -2006,7 +2002,7 @@ promote: $(_PROMOTE_DATABRICKS_GUARD) _guarded-bootstrap _guard-workspace-target
 		$(if $(_REUSE_SOURCE_AUTH),$(_PREPARE_DEST_AUTH) || exit 1;) \
 		python3 "$(SHARED_ROOT)/scripts/remap_env_config.py" "$(SOURCE_ENV_DIR)" "$$dest_env_dir" "$(DEST_CATALOG_MAP)" || exit 1; \
 		mkdir -p "$$dest_env_dir/generated"; \
-		map_flags=$$(python3 -c 'pairs = [p.strip() for p in "$(DEST_CATALOG_MAP)".split(",") if "=" in p]; print(" ".join("--map " + p for p in pairs))'); \
+		map_flags=$$($(_MAKE_HELPERS) catalog-map-flags '$(DEST_CATALOG_MAP)'); \
 		name_flags=(--state-env-dir "$$dest_env_dir" --auth "$$dest_env_dir/$(DATA_ACCESS_SUBDIR)/auth.auto.tfvars"); \
 		if [ "$$($(_IS_DETERMINISTIC) "$(SOURCE_ENV_DIR)/env.auto.tfvars" 2>/dev/null)" = 1 ]; then name_flags=(--pure); fi; \
 		python3 "$(SHARED_ROOT)/scripts/remap_generated_config.py" \
@@ -2177,7 +2173,7 @@ _prepare-classification: $(if $(filter 1,$(IMPORT_CLASSIFICATION)),_guard-not-da
 			address='module.data_access.databricks_data_classification_catalog_config.classification["'"$$catalog"'"]'; \
 			if ! LAYER_ENV_DIR="$(CLASSIFICATION_ENV_DIR)/$(DATA_ACCESS_SUBDIR)" "$(ROOT_RUNNER)" data_access "$(TARGET_ENV)" state-list 2>/dev/null | grep -qF "$$address"; then \
 				if [ "$(IMPORT_CLASSIFICATION)" = "record" ]; then \
-					python3 -c 'import json, sys; open(sys.argv[1], "a").write(json.dumps({"kind": "import", "layer": "data_access", "address": sys.argv[2], "id": sys.argv[3]}) + "\n")' \
+					$(_MAKE_HELPERS) append-import-record \
 						"$(IMPORT_RECORD)" "$$address" "catalogs/$$catalog/config" || exit 1; \
 				else \
 					LAYER_ENV_DIR="$(CLASSIFICATION_ENV_DIR)/$(DATA_ACCESS_SUBDIR)" "$(ROOT_RUNNER)" data_access "$(TARGET_ENV)" import "$$address" "catalogs/$$catalog/config"; \
@@ -2576,6 +2572,9 @@ import: _guard-not-ci-apply _guarded-bootstrap ## Import existing resources into
 		if [ $$workspace_rc -ne 0 ]; then exit $$workspace_rc; fi; \
 	fi
 
+# NOTE: The four fixed-regex filters below are intentionally left inline and
+# unchanged. Their escaping makes them no-ops on main; that latent bug is
+# tracked separately and must not be fixed by this refactor.
 migrate-state: _guard-not-ci-apply _bootstrap ## Migrate legacy state into account/data_access/workspace ownership
 	@echo "=== Migrate Terraform State ($(ENV)) ==="
 	@$(_DRY_RUN_GUARD); if [ -n "$$GENIERAILS_STATE_DIR" ] || [ -f "$(ENV_DIR)/remote_state.hcl" ] || [ -f "$(ACCOUNT_ENV_DIR)/remote_state.hcl" ]; then \
@@ -2598,7 +2597,7 @@ migrate-state: _guard-not-ci-apply _bootstrap ## Migrate legacy state into accou
 		fi; \
 		if [ -f "$(ENV_DIR)/$(DATA_ACCESS_SUBDIR)/terraform.tfstate" ]; then \
 			"$(ROOT_RUNNER)" data_access $(ENV) state-list 2>/dev/null | python3 -c 'import re,sys; [print(line.strip()) for line in sys.stdin if re.match(r"^module\.data_access\.databricks_tag_policy\.policies\\[", line.strip())]' | while read addr; do \
-				key=$$(printf "%s" "$$addr" | python3 -c 'import sys; text=sys.stdin.read().strip(); start=text.find("[\""); end=text.rfind("\"]"); print(text[start+2:end] if start != -1 and end != -1 else "")'); \
+				key=$$(printf "%s" "$$addr" | $(_MAKE_HELPERS) state-key); \
 				[ -n "$$key" ] || continue; \
 				"$(ROOT_RUNNER)" data_access $(ENV) state-rm "$$addr" >/dev/null || true; \
 				"$(ROOT_RUNNER)" account $(ACCOUNT_ENV) import "module.account.databricks_tag_policy.policies[\"$$key\"]" "$$key" >/dev/null 2>&1 || true; \
@@ -2615,7 +2614,7 @@ migrate-state: _guard-not-ci-apply _bootstrap ## Migrate legacy state into accou
 				"null_resource.genie_space_config module.workspace.null_resource.genie_space_config" \
 				"null_resource.genie_space_acls_created module.workspace.null_resource.genie_space_acls_created"; do \
 				old=$${pair% *}; new=$${pair#* }; \
-				"$(ROOT_RUNNER)" workspace $(ENV) state-list 2>/dev/null | python3 -c 'import re,sys; pattern=sys.argv[1]; [print(line.strip()) for line in sys.stdin if re.match(pattern, line.strip())]' "^$${old}(\\[|$$)" | while read addr; do suffix="$${addr#$$old}"; "$(ROOT_RUNNER)" workspace $(ENV) state-mv "$$addr" "$$new$$suffix"; done; \
+				"$(ROOT_RUNNER)" workspace $(ENV) state-list 2>/dev/null | $(_MAKE_HELPERS) filter-lines "^$${old}(\\[|$$)" | while read addr; do suffix="$${addr#$$old}"; "$(ROOT_RUNNER)" workspace $(ENV) state-mv "$$addr" "$$new$$suffix"; done; \
 			done; \
 			"$(ROOT_RUNNER)" workspace $(ENV) state-list 2>/dev/null | python3 -c 'import re,sys; pattern=r"^(databricks_tag_policy\\.policies|databricks_entity_tag_assignment\\.assignments|time_sleep\\.wait_for_tag_propagation|databricks_grant\\.(terraform_sp_manage_catalog|catalog_access)|null_resource\\.deploy_masking_functions|databricks_policy_info\\.policies|module\\.workspace\\.(databricks_tag_policy\\.policies|databricks_entity_tag_assignment\\.assignments|time_sleep\\.wait_for_tag_propagation|databricks_grant\\.(terraform_sp_manage_catalog|catalog_access)|null_resource\\.deploy_masking_functions|databricks_policy_info\\.policies))"; [print(line.strip()) for line in sys.stdin if re.match(pattern, line.strip())]' | while read addr; do "$(ROOT_RUNNER)" workspace $(ENV) state-rm "$$addr" >/dev/null || true; done; \
 		fi; \
