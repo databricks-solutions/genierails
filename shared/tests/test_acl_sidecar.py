@@ -10,7 +10,6 @@ import pytest
 
 from tests import script_stubs
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
 from generate_abac import (  # noqa: E402
     autofix_acl_groups,
     strip_draft_genie_acl_fields,

@@ -42,8 +42,12 @@ import tempfile
 from pathlib import Path
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
-if str(SHARED_ROOT) not in sys.path:
-    sys.path.insert(0, str(SHARED_ROOT))
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
 
 from scripts.sticky_governance import GovernedTablesError, _load_hcl, deterministic  # noqa: E402
 from scripts.release_gate import PROMOTED, env_role  # noqa: E402
@@ -591,7 +595,7 @@ def _check(args) -> None:
         # The structural plan doesn't re-read live tags (a plan applies nothing;
         # the gate withholds new grants), so it hands the plan the one-time
         # token that skips the derive (scripts/exposure_token.py).
-        from exposure_token import ENV_VAR, mint
+        from scripts.exposure_token import ENV_VAR, mint
 
         token = mint(scratch.envs / env)
         from scripts.state_layout import STRUCTURAL_CHECK_TOKEN_ENV, mint_structural_check_token

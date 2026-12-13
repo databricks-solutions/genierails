@@ -1607,7 +1607,7 @@ def test_delete_needs_a_committed_ack_recorded_in_the_manifest(tmp_path, monkeyp
 
 
 def test_delete_agent_acks_parse_and_reconcile(released_prod):
-    from ack_file import AckFileError, parse_text
+    from scripts.ack_file import AckFileError, parse_text
     from scripts import release_gate as rg
 
     assert parse_text("prod:delete-agent:sales_eu\n", "prod")[0].key == "prod:delete-agent:sales_eu"

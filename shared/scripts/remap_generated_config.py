@@ -27,8 +27,12 @@ from pathlib import Path
 from typing import Callable
 
 SHARED_ROOT = Path(__file__).resolve().parent.parent
-if str(SHARED_ROOT) not in sys.path:
-    sys.path.insert(0, str(SHARED_ROOT))
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
 
 
 def _top_level_list_span(text: str, key: str, opener: str = "[") -> tuple[int, int, int] | None:
@@ -149,8 +153,8 @@ def live_policy_lister(
     unavailable_reason = ""
     unavailable = auth_path is None or not auth_path.is_file()
     if auth_path is not None:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from auth_configured import AuthStatus, auth_status
+        _shared_path.ensure()
+        from scripts.auth_configured import AuthStatus, auth_status
         status = auth_status(auth_path)
         unavailable = status is not AuthStatus.CONFIGURED
         if status is AuthStatus.UNREADABLE:
@@ -165,7 +169,7 @@ def live_policy_lister(
     def fetch(catalog: str) -> set[str]:
         nonlocal client
         if client is None:
-            from auth_configured import workspace_client
+            from scripts.auth_configured import workspace_client
             client = workspace_client(
                 auth_path,
                 http_timeout_seconds=30,

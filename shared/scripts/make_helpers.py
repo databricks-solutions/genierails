@@ -8,6 +8,13 @@ import json
 import sys
 from pathlib import Path
 
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
+
 DETERMINISTIC_BEGIN = "# GENIERAILS_DETERMINISTIC_DEFAULTS_BEGIN\n"
 DETERMINISTIC_END = "# GENIERAILS_DETERMINISTIC_DEFAULTS_END\n"
 
@@ -51,7 +58,6 @@ def cmd_manage_groups_false(args: argparse.Namespace) -> int:
 
 
 def cmd_hcl2_guard(_args: argparse.Namespace) -> int:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts.hcl2_guard import assert_supported_hcl2
 
     assert_supported_hcl2()
@@ -59,14 +65,12 @@ def cmd_hcl2_guard(_args: argparse.Namespace) -> int:
 
 
 def cmd_valid_deployer(args: argparse.Namespace) -> int:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from deployer_identity import validation_errors
 
     return 1 if validation_errors(load_hcl(args.path)) else 0
 
 
 def cmd_follows_walkthrough(args: argparse.Namespace) -> int:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from walkthrough_marker import follows_walkthrough
 
     return 0 if follows_walkthrough(Path(args.path)) else 1

@@ -9,7 +9,6 @@ import re
 import sys
 import inspect
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +16,6 @@ import pytest
 # ---------------------------------------------------------------------------
 # Make sure the project root is importable regardless of how pytest is invoked
 # ---------------------------------------------------------------------------
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import generate_abac
 

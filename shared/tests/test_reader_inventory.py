@@ -1,12 +1,9 @@
 import json
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-import reader_inventory as ri
+from scripts import reader_inventory as ri
 
 
 def _owners(*tables):
@@ -377,7 +374,7 @@ def test_every_view_without_recorded_dependencies_is_refused_whatever_its_defini
 
 
 def test_acknowledged_unrecorded_view_passes_with_the_existing_ack_format():
-    from ack_file import parse_line
+    from scripts.ack_file import parse_line
 
     key = "prod:reader:c.s.t:v.vs.v1"
     assert parse_line(key, expected_env="prod").key == key  # a valid reader line, no new kind

@@ -17,7 +17,7 @@ from scripts.e2e import driver
 from scripts.remap_generated_config import remote_policy_name
 from scripts import custom_masks
 from governance_policies import build_model
-from weakening import GovernanceState, Protection, find_weakenings
+from scripts.weakening import GovernanceState, Protection, find_weakenings
 
 
 ROOT = Path(__file__).resolve().parents[2]

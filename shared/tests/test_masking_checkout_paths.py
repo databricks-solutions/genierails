@@ -372,7 +372,6 @@ def test_the_runner_exports_the_base_dir_the_root_records_against():
 
 # -- the deployer's path resolution --------------------------------------------------------
 def _dmf():
-    sys.path.insert(0, str(SHARED))
     import deploy_masking_functions as dmf
     return dmf
 

@@ -63,9 +63,12 @@ from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
 SHARED = Path(__file__).resolve().parents[1]
-for path in (SHARED, SHARED / "scripts"):
-    if str(path) not in sys.path:
-        sys.path.insert(0, str(path))
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
 
 from scripts.audit_schema_drift import _parse_condition_tag_refs  # noqa: E402
 from scripts.external_mask_inventory import is_own_policy  # noqa: E402
@@ -272,7 +275,7 @@ class LiveSnapshot:
 
     def __init__(self, env_dir: Path):
         from scripts.audit_schema_drift import _get_sdk_client, _get_warehouse_id
-        from reader_inventory import DatabricksSource
+        from scripts.reader_inventory import DatabricksSource
 
         self.client = _get_sdk_client(env_dir)
         warehouse = _get_warehouse_id(env_dir, self.client)

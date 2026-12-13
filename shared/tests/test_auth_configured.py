@@ -1,9 +1,7 @@
 from pathlib import Path
-import sys
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
-from auth_configured import AuthStatus, auth_configured, auth_status, workspace_client  # noqa: E402
-from hcl2_guard import Hcl2VersionError  # noqa: E402
+from scripts.auth_configured import AuthStatus, auth_configured, auth_status, workspace_client  # noqa: E402
+from scripts.hcl2_guard import Hcl2VersionError  # noqa: E402
 
 import pytest
 
@@ -64,7 +62,7 @@ def test_auth_configured_rejects_common_placeholders(tmp_path, value):
 
 
 def test_auth_configured_refuses_python_hcl2_8(monkeypatch, tmp_path):
-    import hcl2_guard
+    from scripts import hcl2_guard
 
     auth = tmp_path / "auth.auto.tfvars"
     auth.write_text('databricks_client_id = "client"\n'
@@ -82,7 +80,7 @@ def test_auth_configured_refuses_python_hcl2_8(monkeypatch, tmp_path):
 
 
 def test_auth_configured_allows_python_hcl2_7(monkeypatch, tmp_path):
-    import hcl2_guard
+    from scripts import hcl2_guard
 
     auth = tmp_path / "auth.auto.tfvars"
     auth.write_text('databricks_client_id = "client"\n'

@@ -13,14 +13,12 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SHARED / "scripts"))
 
 from tests.terraform_helpers import TIMEOUT, session_plugin_cache, shared_copy, skip_if_providers_unavailable  # noqa: E402
 

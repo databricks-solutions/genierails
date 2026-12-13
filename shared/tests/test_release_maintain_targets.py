@@ -8,7 +8,6 @@ import shutil
 import signal
 import socket
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -18,7 +17,6 @@ from tests import script_stubs  # noqa: E402
 
 ROOT = Path(__file__).parents[2]
 CLOUD_ROOT = ROOT / "aws"
-sys.path.insert(0, str(ROOT / "shared"))
 from scripts import environment_lock as lock  # noqa: E402
 
 

@@ -55,9 +55,12 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 SHARED = Path(__file__).resolve().parents[1]
-for _path in (SHARED, SHARED / "scripts"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
 
 from governance_policies import TAG_KEY, parse_treatment_value  # noqa: E402
 
@@ -87,7 +90,7 @@ def _load_hcl(path: Path) -> dict:
 
 def _read_state(env_dir: Path, layer: str) -> dict:
     """A layer's state through scripts/state_layout.py ({} before the first apply)."""
-    from state_layout import state_json
+    from scripts.state_layout import state_json
 
     try:
         return state_json(Path(env_dir), Path(env_dir).name, layer) or {}
@@ -343,7 +346,7 @@ def without_revoked(weak, env: str, revoked: Mapping[str, str]):
     table_readers is a known revocation (<env>:revoke:<table>:<principal>), not
     unknown data. Any missing-reader weakening without that revoke key stays.
     """
-    from weakening import CheckResult
+    from scripts.weakening import CheckResult
 
     def kept(items):
         return tuple(w for w in items if not (w.category == "missing_table_readers_after"
@@ -398,8 +401,8 @@ def shape_problems(generation: Mapping) -> list[str]:
 
 def analyze(env_dir: Path, env: str, generation: Mapping, *, desired_abac: Path | None = None) -> dict:
     """Every check the cutover needs, against the committed config (pure apart from file reads)."""
-    from ack_file import AckFileError, parse_file
-    from weakening import check_weakenings
+    from scripts.ack_file import AckFileError, parse_file
+    from scripts.weakening import check_weakenings
     from scripts import release_gate as rg
     from scripts.runtime_overlay import effective
 
@@ -525,7 +528,7 @@ def accounted(env_dir: Path, env: str) -> tuple[dict[str, str], list[str]]:
         return dict(record.get("acknowledged") or {}), []
     if not pending(env_dir):
         return {}, []
-    from ack_file import parse_file
+    from scripts.ack_file import parse_file
 
     keys = {e.key for e in parse_file(env_dir / "ack.txt", env)} if (env_dir / "ack.txt").is_file() else set()
     revoked = revocations(env_dir, env, legacy_generation(deployment(env_dir)),

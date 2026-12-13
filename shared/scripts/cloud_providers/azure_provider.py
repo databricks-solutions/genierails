@@ -13,7 +13,7 @@ from ._ansi import _green, _red, _cyan, _yellow, _step, _ok, _warn, _err
 
 def _ensure_azure_deps():
     """Refuse, naming shared/requirements-integration.txt, if an Azure SDK package is missing."""
-    from dependencies import INTEGRATION_REQUIREMENTS, require
+    from ..dependencies import INTEGRATION_REQUIREMENTS, require
 
     require({
         "azure-identity": "azure.identity",

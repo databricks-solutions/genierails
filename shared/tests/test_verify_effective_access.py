@@ -13,14 +13,11 @@ NON-PASSING (FAIL or INCONCLUSIVE) and blocks the gate.
 """
 import json
 import re
-import sys
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from verify_effective_access import (  # noqa: E402
     PASS,
