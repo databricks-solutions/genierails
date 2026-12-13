@@ -39,6 +39,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
+
 STATE_DIR_ENV = "GENIERAILS_STATE_DIR"
 CONFIG_NAME = "remote_state.hcl"
 MOVED_MARKER = ".state-moved"
@@ -582,7 +589,7 @@ def runner_var_overrides(args: list[str], command: str, var_files: list[Path] = 
         if name == "policy_stage" and (command, value) in MAKE_STAGES:
             return True
         if token_ok is None:
-            from environment_lock import STAGE_TOKEN_ENV, valid_stage_token
+            from scripts.environment_lock import STAGE_TOKEN_ENV, valid_stage_token
 
             token_ok = env_dir is not None and valid_stage_token(Path(env_dir), environ.get(STAGE_TOKEN_ENV, ""))
         return token_ok
@@ -771,8 +778,7 @@ def migrate(env_dir: Path, env: str) -> int:
     if not state_dir_setting():
         raise StateError("set GENIERAILS_STATE_DIR before migrating")
     root = state_root(env_dir, create=True)
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import environment_lock
+    from scripts import environment_lock
 
     target = root / env
     pid = os.getpid()
@@ -852,8 +858,7 @@ def ci_allowed(env_dir: Path, env: str, expected_cloud_dir: Path, cloud_root: Pa
             return False
     if os.environ.get("GENIERAILS_MAKE_GOALS", "").split() == ["rehearse"]:
         return True
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import environment_lock
+    from scripts import environment_lock
 
     return environment_lock.held_by_ancestor(canonical) == "rehearse"
 

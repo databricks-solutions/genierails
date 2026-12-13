@@ -23,13 +23,11 @@ leak (FAIL), or the check is INCONCLUSIVE — never PASS.
 
 import json
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SHARED))
 
 import verify_effective_access as vea  # noqa: E402
 from verify_effective_access import (  # noqa: E402

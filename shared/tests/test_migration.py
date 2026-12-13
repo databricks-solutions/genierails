@@ -28,7 +28,7 @@ from scripts import policy_generations as pg
 from scripts import release_gate as rg
 from scripts import staged_policy_apply as spa
 from scripts.external_mask_inventory import external_masks
-from ack_file import AckFileError, parse_line
+from scripts.ack_file import AckFileError, parse_line
 from governance_policies import build_model
 from tests.test_staged_policy_apply import Harness, _covers, _value_of, live_policies, live_state, write_env
 
@@ -326,7 +326,7 @@ def test_a_table_the_config_drops_is_one_revocation_per_reader_not_a_weakening(e
 
 
 def test_a_missing_reader_without_its_revocation_still_refuses():
-    from weakening import GovernanceState, check_weakenings
+    from scripts.weakening import GovernanceState, check_weakenings
 
     weak = check_weakenings(GovernanceState(table_readers={"cat.sch.t": {"masked"}}), GovernanceState(), ENV, set())
     assert [w.category for w in migration.without_revoked(weak, ENV, {}).unacknowledged] == \
@@ -677,7 +677,7 @@ def test_make_plan_previews_the_migration_without_moving_anything(env_dir, capsy
 
 # -- release-plan reports --------------------------------------------------------------
 def _source():
-    from reader_inventory import FakeSource
+    from scripts.reader_inventory import FakeSource
 
     # The deployer is tier 1 here, so the reader inventory finds no reader outside the tiers.
     return FakeSource(owners={("CATALOG", "cat"): "raw", ("SCHEMA", "cat.sch"): "raw",

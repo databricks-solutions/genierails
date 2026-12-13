@@ -48,9 +48,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from auth_tfvars import template_text  # noqa: E402
-from hcl2_guard import import_hcl2  # noqa: E402
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
+from scripts.auth_tfvars import template_text  # noqa: E402
+from scripts.hcl2_guard import import_hcl2  # noqa: E402
 
 TEMPLATE_KEYS = ("databricks_account_id", "databricks_client_id", "databricks_client_secret",
                  "databricks_workspace_id", "databricks_workspace_host")

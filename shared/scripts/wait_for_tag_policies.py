@@ -15,12 +15,19 @@ import sys
 import time
 from pathlib import Path
 
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
+
 WORK_DIR = Path.cwd()
 
 
 def _load_hcl(path: Path) -> dict:
-    from dependencies import require
-    from hcl2_guard import import_hcl2
+    from scripts.dependencies import require
+    from scripts.hcl2_guard import import_hcl2
 
     require({"python-hcl2": "hcl2"})
 
@@ -35,7 +42,7 @@ def _str(value) -> str:
 
 def _load_auth() -> dict:
     auth_path = WORK_DIR / "auth.auto.tfvars"
-    from auth_configured import AuthStatus, auth_status
+    from scripts.auth_configured import AuthStatus, auth_status
     status = auth_status(auth_path)
     if status is AuthStatus.UNREADABLE:
         raise SystemExit(f"ERROR: {auth_path} can't be read") from None
@@ -173,7 +180,7 @@ def main() -> int:
         )
         return 1
 
-    from auth_configured import workspace_client
+    from scripts.auth_configured import workspace_client
 
     w = workspace_client(
         WORK_DIR / "auth.auto.tfvars",

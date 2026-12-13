@@ -184,7 +184,6 @@ def main() -> int:
         # promote validate the map they are about to write.
         if not destination and re.search(r"(?m)^\s*catalog_map\s*=", text):
             # Reported with the placeholder problems, after them (S2).
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
             from scripts.saved_settings import config_identity_catalog_map_error
 
             error = config_identity_catalog_map_error(config, path)

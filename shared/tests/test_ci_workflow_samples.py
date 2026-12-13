@@ -29,8 +29,8 @@ from scripts.bootstrap_pipelines import Config
 
 ROOT = Path(__file__).resolve().parents[2]
 CLOUDS = ("aws", "azure")
-GITHUB_SAMPLES = sorted(ROOT.glob("*/.github/workflows/*.yml"))
-ADO_SAMPLES = sorted(ROOT.glob("*/azure-pipelines/*.yml"))
+GITHUB_SAMPLES = sorted([*ROOT.glob("*/.github/workflows/*.yml"), *ROOT.glob("*/.github/workflows/*.yaml")])
+ADO_SAMPLES = sorted([*ROOT.glob("*/azure-pipelines/*.yml"), *ROOT.glob("*/azure-pipelines/*.yaml")])
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
@@ -357,18 +357,31 @@ def _repo_ci():
     return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
 
 
+def _setup_terraform_steps(workflow):
+    return [step for job in workflow["jobs"].values()
+            for step in job.get("steps", [])
+            if step.get("uses", "").startswith("hashicorp/setup-terraform@")]
+
+
 def test_samples_pin_the_sdk_and_terraform_the_repository_ci_uses():
-    unit = _repo_ci()["jobs"]["unit-tests"]["steps"]
-    ci_terraform = next(s for s in unit if s.get("uses", "").startswith("hashicorp/setup-terraform@"))
-    version = ci_terraform["with"]["terraform_version"]
+    ci_steps = _setup_terraform_steps(_repo_ci())
+    assert len(ci_steps) == 3
+    expected_uses = {s["uses"] for s in ci_steps}
+    assert len(expected_uses) == 1, ci_steps
+    expected_versions = {s["with"]["terraform_version"] for s in ci_steps}
+    assert len(expected_versions) == 1, ci_steps
+    version = expected_versions.pop()
     problems = []
+    for step in ci_steps:
+        if step["with"].get("terraform_wrapper") is not False:
+            problems.append(f".github/workflows/ci.yml: wrapper is not false: {step}")
     for path in GITHUB_SAMPLES:
         workflow = yaml.safe_load(path.read_text())
-        for job in workflow["jobs"].values():
-            for step in job.get("steps", []):
-                if step.get("uses", "").startswith("hashicorp/setup-terraform"):
-                    if step["uses"] != ci_terraform["uses"] or step["with"].get("terraform_version") != version:
-                        problems.append(f"{path.relative_to(ROOT)}: {step}")
+        for step in _setup_terraform_steps(workflow):
+            if {step["uses"]} != expected_uses or step["with"].get("terraform_version") != version:
+                problems.append(f"{path.relative_to(ROOT)}: {step}")
+            if step["with"].get("terraform_wrapper") is not False:
+                problems.append(f"{path.relative_to(ROOT)}: wrapper is not false: {step}")
     for path in ADO_SAMPLES:
         text = path.read_text()
         if "releases.hashicorp.com/terraform" in text:
@@ -388,6 +401,64 @@ def test_samples_pin_the_sdk_and_terraform_the_repository_ci_uses():
     assert problems == []
     pins = re.findall(r"^databricks-sdk==\d+\.\d+\.\d+$", (ROOT / "shared/requirements.txt").read_text(), re.M)
     assert len(pins) == 1, pins
+
+
+def _floating_action_problems(workflow, where):
+    problems = []
+    for job in workflow["jobs"].values():
+        for step in job.get("steps", []):
+            uses = step.get("uses", "")
+            if uses and not uses.startswith(("./", "docker://")) and not re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses):
+                problems.append(f"{where}: {uses}")
+    return problems
+
+
+def test_github_samples_pin_external_actions_to_full_commits():
+    problems = []
+    for path in GITHUB_SAMPLES:
+        problems += _floating_action_problems(yaml.safe_load(path.read_text()), str(path.relative_to(ROOT)))
+    assert problems == []
+
+
+def test_github_sample_action_pin_check_rejects_floating_refs_and_short_shas():
+    workflow = {"jobs": {"check": {"steps": [
+        {"uses": "actions/checkout@v4"},
+        {"uses": "owner/action@main"},
+        {"uses": "owner/action@1234567"},
+        {"uses": "owner/action@1234567890abcdef1234567890abcdef12345678"},
+        {"uses": "./.github/actions/local"},
+        {"uses": "docker://alpine:3"},
+    ]}}}
+    assert _floating_action_problems(workflow, "sample.yml") == [
+        "sample.yml: actions/checkout@v4",
+        "sample.yml: owner/action@main",
+        "sample.yml: owner/action@1234567",
+    ]
+
+
+def _dependabot_github_actions_dirs(config):
+    github_actions = [u for u in config["updates"] if u["package-ecosystem"] == "github-actions"]
+    return {d for update in github_actions for d in update.get("directories", [update.get("directory")])}
+
+
+def test_dependabot_updates_github_actions_samples():
+    config = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text())
+    github_actions = [u for u in config["updates"] if u["package-ecosystem"] == "github-actions"]
+    expected = {"/"} | {"/" + str(p.parent.relative_to(ROOT)) for p in GITHUB_SAMPLES}
+    assert expected <= _dependabot_github_actions_dirs(config)
+    assert all(update["schedule"]["interval"] == "weekly" for update in github_actions)
+    assert github_actions[0]["groups"]["github-actions"] == {
+        "group-by": "dependency-name",
+        "patterns": ["*"],
+    }
+
+
+def test_dependabot_sample_workflow_dirs_reject_cloud_roots():
+    config = {"updates": [{"package-ecosystem": "github-actions",
+                           "directories": ["/", "/aws", "/azure"],
+                           "schedule": {"interval": "weekly"}}]}
+    expected = {"/"} | {"/" + str(p.parent.relative_to(ROOT)) for p in GITHUB_SAMPLES}
+    assert not expected <= _dependabot_github_actions_dirs(config)
 
 
 # -- where each header says the variables live ---------------------------------
@@ -433,7 +504,7 @@ def test_headers_name_variables_where_bootstrap_pipelines_prints_them(cloud):
     problems = []
     for ci, samples in (("github", ROOT / cloud / ".github/workflows"), ("azure-devops", ROOT / cloud / "azure-pipelines")):
         printed = _printed_sections(cloud, ci)
-        for path in sorted(samples.glob("*.yml")):
+        for path in sorted([*samples.glob("*.yml"), *samples.glob("*.yaml")]):
             text = path.read_text()
             if ci == "github":
                 used = set(re.findall(r"\$\{\{\s*vars\.([A-Za-z0-9_]+)", text))

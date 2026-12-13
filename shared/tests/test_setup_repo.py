@@ -15,14 +15,12 @@ apply.
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).parents[2]
 SHARED = ROOT / "shared"
-sys.path.insert(0, str(SHARED))
 
 from scripts import customer_gitignore as cg  # noqa: E402
 from scripts import release_gate as rg  # noqa: E402

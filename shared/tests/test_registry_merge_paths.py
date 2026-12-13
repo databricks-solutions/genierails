@@ -1,4 +1,3 @@
-import sys
 from pathlib import Path
 
 import hcl2
@@ -7,11 +6,9 @@ import pytest
 
 SHARED_DIR = Path(__file__).parent.parent
 SCRIPTS_DIR = SHARED_DIR / "scripts"
-sys.path.insert(0, str(SHARED_DIR))
-sys.path.insert(0, str(SCRIPTS_DIR))
 
-from split_abac_config import merge_tag_policies  # noqa: E402
-from merge_space_configs import (  # noqa: E402
+from scripts.split_abac_config import merge_tag_policies  # noqa: E402
+from scripts.merge_space_configs import (  # noqa: E402
     merge_into_assembled,
     merge_treatment_overrides,
 )

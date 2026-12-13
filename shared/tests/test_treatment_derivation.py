@@ -1,12 +1,9 @@
 """Option-B single enforcement-tag derivation tests."""
 
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from treatment_derivation import (
     ACL_NEUTRAL_FALLBACK_COMMENT,

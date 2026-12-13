@@ -24,7 +24,6 @@ from tests import script_stubs
 
 SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED.parent
-sys.path.insert(0, str(SHARED))
 
 import verify_effective_access as vea  # noqa: E402
 

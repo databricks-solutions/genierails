@@ -17,9 +17,6 @@ from pathlib import Path
 import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
-for _path in (SHARED, SHARED / "scripts"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
 
 import generate_abac  # noqa: E402
 from governance_policies import build_model  # noqa: E402
@@ -2237,7 +2234,7 @@ def test_kept_names_failure_unseals_the_overlay(repo, monkeypatch):
     generate_abac.write_deterministic_model(committed, committed.with_name("masking_functions.sql"), model)
     ro.begin(repo.prod)
     ro.seal(repo.prod)
-    monkeypatch.setattr("remap_generated_config.live_policy_lister", lambda auth: (lambda c: None))
+    monkeypatch.setattr("scripts.remap_generated_config.live_policy_lister", lambda auth: (lambda c: None))
     assert ro.main(["kept-names", "--env-dir", str(repo.prod)]) == 1
     assert not ro.active(repo.prod)
 
@@ -2245,7 +2242,7 @@ def test_kept_names_failure_unseals_the_overlay(repo, monkeypatch):
 # -- derive into the overlay, pure promote, verify keys ---------------------------------
 
 def test_derive_out_dir_never_rewrites_committed_files(repo, monkeypatch):
-    import derive_assignments as da
+    from scripts import derive_assignments as da
 
     committed = repo.prod / "generated" / "abac.auto.tfvars"
     before = committed.read_text()
@@ -2266,7 +2263,7 @@ def test_derive_out_dir_never_rewrites_committed_files(repo, monkeypatch):
 
 
 def test_deterministic_promote_is_pure():
-    from remap_generated_config import remap_hcl, remap_policy_names
+    from scripts.remap_generated_config import remap_hcl, remap_policy_names
 
     source = ('fgac_policies = [\n  {\n    name = "gr_mask_dev_cat_v_full"\n    catalog = "dev_cat"\n'
               '    policy_type = "POLICY_TYPE_COLUMN_MASK"\n  },\n]\n')
@@ -2280,7 +2277,7 @@ def test_deterministic_promote_is_pure():
 
 
 def test_deterministic_verify_keys_are_reported_not_written(tmp_path, capsys):
-    from saved_settings import report_verify_keys
+    from scripts.saved_settings import report_verify_keys
 
     env_file = tmp_path / "env.auto.tfvars"
     env_file.write_text('governance_mode = "deterministic"\n')
@@ -2386,7 +2383,7 @@ def test_without_a_journal_the_deployed_protection_still_comes_from_state(releas
         instance["index_key"] = instance["index_key"].replace("prod_cat", "dev_cat")
     state_path.write_text(json.dumps(state))
     _write_generated(released_prod, exempt=["etl-sp"])
-    from reader_inventory import FakeSource
+    from scripts.reader_inventory import FakeSource
 
     source = FakeSource(owners={("CATALOG", "prod_cat"): "deployer", ("SCHEMA", "prod_cat.sch"): "deployer",
                                 ("TABLE", "prod_cat.sch.t"): "deployer"}, admins={"deployer"}, deployer="deployer")
@@ -2418,7 +2415,7 @@ def test_a_new_table_reader_is_widening(released_prod):
 
 
 def test_newly_governed_tables_get_the_reader_inventory(tmp_path):
-    from reader_inventory import FakeSource, Grant
+    from scripts.reader_inventory import FakeSource, Grant
 
     env_dir = tmp_path / "envs" / "prod"
     (env_dir / "generated").mkdir(parents=True)
@@ -2469,7 +2466,7 @@ def _write_shape(env_dir: Path, readers=None, *, exempt=()) -> dict:
 
 
 def _shape_source(extra_grants=(), groups=None, *, listed_tiers=SHAPE_TIERS):
-    from reader_inventory import FakeSource, Grant
+    from scripts.reader_inventory import FakeSource, Grant
 
     schema = f"{SHAPE_CATALOG}.{SHAPE_SCHEMA}"
     grants = [Grant("CATALOG", SHAPE_CATALOG, SHAPE_DEPLOYER, "SELECT"),
@@ -2620,7 +2617,7 @@ def test_every_round_of_a_first_release_keeps_the_contract_baseline(first_prod):
 
 
 def test_a_first_release_still_refuses_a_reader_outside_table_readers(first_prod):
-    from reader_inventory import Grant
+    from scripts.reader_inventory import Grant
 
     source = _shape_source([Grant("TABLE", SHAPE_TABLES[1], "bi-sp", "SELECT"),
                             Grant("SCHEMA", f"{SHAPE_CATALOG}.{SHAPE_SCHEMA}", "contractors", "SELECT")],
@@ -2660,7 +2657,7 @@ def test_widening_the_contract_after_a_complete_release_is_refused(tmp_path):
 
 def test_a_lost_receipt_and_state_cant_turn_a_released_env_into_a_first_release(tmp_path, capsys):
     import shutil
-    from reader_inventory import Grant
+    from scripts.reader_inventory import Grant
 
     env_dir = tmp_path / "envs" / "prod"
     customers = SHAPE_TABLES[0]
@@ -2696,7 +2693,7 @@ def _lost_receipt_widening(env_dir: Path, ack_lines=()) -> dict:
 
 
 def test_a_nested_tier_member_reading_live_is_evidence_of_a_release(tmp_path):
-    from reader_inventory import Grant
+    from scripts.reader_inventory import Grant
 
     env_dir = tmp_path / "envs" / "prod"
     tier_selects = _lost_receipt_widening(env_dir)
@@ -2709,7 +2706,7 @@ def test_a_nested_tier_member_reading_live_is_evidence_of_a_release(tmp_path):
 
 
 def test_a_case_variant_of_a_tier_reading_live_is_evidence_of_a_release(tmp_path):
-    from reader_inventory import Grant
+    from scripts.reader_inventory import Grant
 
     env_dir = tmp_path / "envs" / "prod"
     variant = SHAPE_TIERS[0].upper()
@@ -2748,7 +2745,7 @@ def test_account_only_generated_tier_keeps_first_release_baseline(tmp_path):
 
 
 def test_account_only_generated_tier_member_with_live_select_is_release_evidence(tmp_path):
-    from reader_inventory import Grant
+    from scripts.reader_inventory import Grant
 
     env_dir = tmp_path / "envs" / "prod"
     tier_selects = _lost_receipt_widening(env_dir)
@@ -2764,7 +2761,7 @@ def test_account_only_generated_tier_member_with_live_select_is_release_evidence
 
 
 def _assert_nested_account_reader_is_release_evidence(tmp_path, reader):
-    from reader_inventory import Grant
+    from scripts.reader_inventory import Grant
 
     env_dir = tmp_path / "envs" / "prod"
     tier_selects = _lost_receipt_widening(env_dir)
@@ -2827,7 +2824,7 @@ def test_a_released_env_that_granted_no_select_treats_new_readers_as_widening(tm
 
 
 def test_only_the_exact_deployer_id_is_accepted_as_a_reader(first_prod):
-    from reader_inventory import Grant
+    from scripts.reader_inventory import Grant
 
     impostors = ["genierails-prod-deployer",  # the deployer SP's display name
                  "2169eb19-40e9-44ba-9cbc-50741dcb8e92",  # another SP

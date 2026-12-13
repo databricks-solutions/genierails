@@ -4,10 +4,7 @@ Ensures DECIMAL/DATE columns never get STRING-returning masking functions,
 the arg count parser handles nested parentheses, and the PII autofix
 detects untagged columns.
 """
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from validate_abac import parse_sql_function_arg_counts  # noqa: E402
 from generate_abac import (  # noqa: E402

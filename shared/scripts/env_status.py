@@ -38,9 +38,12 @@ import sys
 from pathlib import Path
 
 SHARED = Path(__file__).resolve().parents[1]
-for _path in (SHARED, SHARED / "scripts"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
 
 from scripts import release_gate as rg  # noqa: E402
 from scripts.auth_configured import AuthStatus, auth_status  # noqa: E402

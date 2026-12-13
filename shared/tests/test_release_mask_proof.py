@@ -20,9 +20,8 @@ from tests import script_stubs
 
 SHARED = Path(__file__).resolve().parents[1]
 ROOT = SHARED.parent
-sys.path.insert(0, str(SHARED / "scripts"))
 
-import release_helpers as rh  # noqa: E402
+from scripts import release_helpers as rh  # noqa: E402
 
 
 def _legacy(text: str) -> str:

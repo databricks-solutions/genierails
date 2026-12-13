@@ -27,8 +27,8 @@ jobs:
       # The coverage-gate enforcement tests drive real `terraform plan` /
       # `terraform test` (mock providers, no credentials) and skip without it.
       # The wrapper must be off: tests parse terraform's own stdout/stderr.
-      # Pinned by commit (v3.1.2), not the mutable v3 tag.
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      # Pinned by commit (v4.0.1), not the mutable v4 tag.
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: "1.11.4"
           terraform_wrapper: false
@@ -73,8 +73,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      # Pinned by commit (v3.1.2), not the mutable v3 tag, as in unit-tests.
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      # Pinned by commit (v4.0.1), not the mutable v4 tag, as in unit-tests.
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.11.4"
+          terraform_wrapper: false
 
       - name: Install dependencies
         run: pip install -r shared/requirements-integration.txt
@@ -131,8 +134,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      # Pinned by commit (v3.1.2), not the mutable v3 tag, as in unit-tests.
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      # Pinned by commit (v4.0.1), not the mutable v4 tag, as in unit-tests.
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.11.4"
+          terraform_wrapper: false
 
       - name: Install dependencies
         run: pip install -r shared/requirements-integration.txt

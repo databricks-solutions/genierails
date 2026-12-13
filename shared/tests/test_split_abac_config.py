@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from split_abac_config import (
+from scripts.split_abac_config import (
     build_account_config,
     build_data_access_config,
     build_workspace_config,
@@ -278,7 +277,7 @@ def test_concurrent_merges_for_different_envs_lose_no_part(tmp_path, monkeypatch
     import threading
     import time
 
-    import split_abac_config as split
+    from scripts import split_abac_config as split
 
     account = _account_env(tmp_path, monkeypatch)
     real = split.build_account_config
@@ -353,7 +352,7 @@ def test_the_account_file_is_never_written_through_a_link_or_into_a_non_file(tmp
 
 def test_the_account_file_is_replaced_atomically_keeping_its_mode(tmp_path, monkeypatch):
     import os
-    import split_abac_config as split
+    from scripts import split_abac_config as split
 
     account = _account_env(tmp_path, monkeypatch)
     account.write_text('groups = {\n  viewers = { description = "" }\n}\n')
@@ -445,7 +444,7 @@ def test_the_lock_holder_writes_with_its_nonce_and_nothing_else_stands_in_for_it
 
 
 def test_an_unchanged_account_part_writes_nothing_and_needs_no_lock(tmp_path, monkeypatch):
-    import split_abac_config as split
+    from scripts import split_abac_config as split
     from scripts import environment_lock
 
     account = _account_env(tmp_path, monkeypatch)
@@ -536,7 +535,7 @@ def test_the_holders_nonce_only_counts_from_a_private_regular_file(tmp_path, mon
 
 def test_a_nonce_file_of_another_owner_is_refused(tmp_path, monkeypatch):
     """chown needs root, so the owner check is shown by running the check as another uid."""
-    import split_abac_config as split
+    from scripts import split_abac_config as split
 
     nonce = tmp_path / "nonce"
     nonce.write_text("ab" * 32 + "\n")

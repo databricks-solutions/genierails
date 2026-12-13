@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from pathlib import Path
 
 import pytest
@@ -23,7 +22,6 @@ import pytest
 from tests.test_coverage_gate_script import _gate_file, _inputs, env_dir, stub_runner  # noqa: F401
 
 SHARED = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SHARED))
 
 import evidence_report  # noqa: E402
 from scripts import check_env  # noqa: E402

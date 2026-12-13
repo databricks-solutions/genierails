@@ -15,7 +15,12 @@ from pathlib import Path
 SHARED = Path(__file__).resolve().parents[1]
 UTC = dt.timezone.utc
 PST = dt.timezone(dt.timedelta(hours=-8))
-sys.path.insert(0, str(SHARED))
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
 from mask_library import SQL_BODIES, sql_body  # noqa: E402
 
 # The Statement Execution API opens a fresh session per call, so a separate
@@ -169,7 +174,7 @@ def main() -> int:
     parser.add_argument("--env-file", type=Path)
     args = parser.parse_args()
     if args.auth_file and args.env_file:
-        from hcl2_guard import import_hcl2
+        from scripts.hcl2_guard import import_hcl2
         from databricks.sdk import WorkspaceClient
 
         hcl2 = import_hcl2()

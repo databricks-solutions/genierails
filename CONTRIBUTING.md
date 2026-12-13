@@ -34,6 +34,13 @@ drive real `terraform plan` / `terraform test` (mock providers, no credentials)
 skip when Terraform isn't installed; CI sets `REQUIRE_TERRAFORM_TESTS=1` so they
 can't skip there.
 
+The pytest settings live in the root `pyproject.toml`, so `pytest` also works
+from `shared/`. Its `pythonpath` puts `shared/` and `shared/scripts` on
+`sys.path`, the two import roots: import `scripts.<name>` or a top-level
+`shared/` module by name, and don't add `sys.path` inserts to tests. Scripts run
+by path (`python3 shared/scripts/x.py`) get the same roots from
+`shared/scripts/_shared_path.py`; nothing needs to be pip-installed.
+
 Integration tests provision real workspaces and need account-admin
 credentials; on a pull request they run only with the `run-integration` label.
 See [Integration Testing](shared/docs/integration-testing.md).

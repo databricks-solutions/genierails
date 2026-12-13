@@ -13,13 +13,11 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 SHARED = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SHARED))
 
 from scripts import coverage_gate as cg  # noqa: E402
 from tests.terraform_helpers import tf, tf_env, tf_init  # noqa: E402

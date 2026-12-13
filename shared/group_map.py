@@ -343,9 +343,6 @@ def record_applied(env_dir: Path, cfg: Mapping) -> None:
 
 def main(argv: list[str] | None = None, lister: Callable[[Path], Iterable[str]] = _workspace_groups,
          account_lister: Callable[[Path], Iterable[str]] = _account_groups) -> int:
-    shared = Path(__file__).resolve().parent
-    if str(shared) not in sys.path:
-        sys.path.insert(0, str(shared))
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=("check", "record"))
     parser.add_argument("--env-dir", required=True, type=Path)

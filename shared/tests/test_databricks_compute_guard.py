@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from shared.tests.test_check_target import DEV_ENV, _build
+from tests.test_check_target import DEV_ENV, _build
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "shared" / "scripts" / "terraform_layer.sh"
@@ -470,7 +470,7 @@ def test_opt_in_durable_dir_must_hold_the_state_dir(site, durable, tmp_path, pro
 
 
 def test_opt_in_hint_only_when_attempted():
-    from shared.scripts import databricks_compute as dc
+    from scripts import databricks_compute as dc
 
     message = dc.guard({"DATABRICKS_RUNTIME_VERSION": "15.4"}, "apply")
     assert message.startswith("ERROR: make apply refused") and "opt-in" not in message
@@ -530,7 +530,7 @@ def test_runner_plan_is_not_refused(tmp_path):
 # --- the /Workspace mount marker (serverless without a variable) --------------
 
 def test_workspace_mount_needs_the_runtime_tree(tmp_path, monkeypatch):
-    from shared.scripts import databricks_compute as dc
+    from scripts import databricks_compute as dc
 
     (tmp_path / "Workspace").mkdir()
     assert dc.marker({}, tmp_path) is None  # a plain directory isn't the FUSE mount
@@ -579,7 +579,7 @@ def test_check_refuses_an_overridden_make_on_databricks_compute(site, tmp_path, 
 
 
 def test_check_scratch_make_must_be_a_gnu_make_binary(tmp_path, monkeypatch):
-    from shared.scripts import check_env
+    from scripts import check_env
 
     fake = tmp_path / "make"
     fake.write_text(FAKE_MAKE)
@@ -604,7 +604,7 @@ def test_check_without_markers_keeps_its_make(site, tmp_path):
 
 
 def test_this_machine_has_no_marker():
-    from shared.scripts import databricks_compute as dc
+    from scripts import databricks_compute as dc
 
     assert dc.marker({k: v for k, v in os.environ.items() if k not in MARKERS}) is None
 
