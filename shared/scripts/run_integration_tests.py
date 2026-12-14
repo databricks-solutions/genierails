@@ -88,6 +88,9 @@ Usage
   # Use a non-default auth file
   python scripts/run_integration_tests.py --auth-file envs/dev/auth.auto.tfvars
 
+  # Explicitly use an environment directory instead of provisioned state
+  python scripts/run_integration_tests.py --envs-dir /path/to/test/envs
+
   # List available scenarios
   python scripts/run_integration_tests.py --list
 
@@ -152,12 +155,12 @@ MODULE_ROOT = SCRIPT_DIR.parent          # …/genie/shared/
 _default_cloud = os.environ.get("CLOUD_PROVIDER", "aws").lower()
 CLOUD_ROOT  = Path(os.environ.get("CLOUD_ROOT", MODULE_ROOT.parent / _default_cloud))
 
-# ENVS_DIR is set dynamically in main() — either from --envs-dir, from the
-# ENVS_DIR env var (set by the cloud-specific Makefile), from the provisioned
-# state file (envs/test/), or defaulting to envs/ under the cloud wrapper root.
+# ENVS_DIR is assigned by main() — either from --envs-dir, from an
+# explicitly-set ENVS_DIR environment variable, or from provisioned test state.
+# There is deliberately no fallback to the cloud wrapper's real envs/ directory.
 # All helpers that reference ENVS_DIR use the module-level variable so that
 # changing it once in main() propagates everywhere.
-ENVS_DIR    = Path(os.environ.get("ENVS_DIR", CLOUD_ROOT / "envs"))
+ENVS_DIR: Path | None = None
 
 
 def _genie_id_files(env_dir: Path, pattern: str) -> list[Path]:
@@ -168,8 +171,6 @@ def _genie_id_files(env_dir: Path, pattern: str) -> list[Path]:
 
 _parallel_state = os.environ.get("_PARALLEL_STATE_FILE", "")
 PROVISION_STATE_FILE = Path(_parallel_state) if _parallel_state else SCRIPT_DIR / f".test_env_state.{_default_cloud}.json"
-
-DEFAULT_AUTH_FILE = ENVS_DIR / "dev" / "auth.auto.tfvars"
 
 # Catalog names (must match setup_test_data.py constants)
 DEV_FIN_CAT      = "dev_fin"
@@ -6991,10 +6992,19 @@ def main() -> None:
         help="Pin a specific SQL warehouse ID (avoids cold-start delay)",
     )
     parser.add_argument(
-        "--auth-file",
-        default=str(DEFAULT_AUTH_FILE),
+        "--envs-dir",
+        default=None,
         metavar="PATH",
-        help=f"Path to auth.auto.tfvars (default: {DEFAULT_AUTH_FILE})",
+        help=(
+            "Explicit integration-test envs directory. Also accepted via ENVS_DIR. "
+            "Without either override, valid provision_test_env.py state is required."
+        ),
+    )
+    parser.add_argument(
+        "--auth-file",
+        default=None,
+        metavar="PATH",
+        help="Path to auth.auto.tfvars (default: <resolved-envs-dir>/dev/auth.auto.tfvars)",
     )
     parser.add_argument(
         "--keep-data",
@@ -7034,35 +7044,89 @@ def main() -> None:
         return
 
     # ------------------------------------------------------------------
-    # Auto-detect provisioned environment from provision_test_env.py state
+    # Resolve the integration environment before any SDK call, cleanup, or scenario.
+    # An explicit CLI/env override is intentional operator input; otherwise a valid
+    # provision_test_env.py state file is mandatory. Never fall back to <cloud>/envs.
     # ------------------------------------------------------------------
-    global ENVS_DIR, _TEST_SUFFIX  # DEFAULT_AUTH_FILE is derived from ENVS_DIR, not a separate global
+    global ENVS_DIR, _TEST_SUFFIX
     fresh_env = False
     _cloud_root = CLOUD_ROOT
 
-    if PROVISION_STATE_FILE.exists():
+    # The shared Makefile always exports ENVS_DIR=<cloud>/envs. That ambient
+    # stock value is the unsafe historical fallback, not an operator override.
+    # A different ENVS_DIR is explicit; selecting the stock directory requires
+    # the unmistakable --envs-dir flag.
+    _env_envs = os.environ.get("ENVS_DIR")
+    _stock_envs = (CLOUD_ROOT / "envs").resolve()
+    _explicit_envs = args.envs_dir
+    if not _explicit_envs and _env_envs and Path(_env_envs).expanduser().resolve() != _stock_envs:
+        _explicit_envs = _env_envs
+    _state: dict = {}
+    _state_envs: Path | None = None
+    _state_error = ""
+    if PROVISION_STATE_FILE.exists() and not PROVISION_STATE_FILE.is_file():
+        _state_error = "path exists but is not a file"
+    elif PROVISION_STATE_FILE.is_file():
         try:
-            import json as _json
-            _state = _json.loads(PROVISION_STATE_FILE.read_text())
+            loaded_state = json.loads(PROVISION_STATE_FILE.read_text())
+            if not isinstance(loaded_state, dict):
+                raise ValueError("top-level JSON value must be an object")
+            _state = loaded_state
             _test_envs = _state.get("test_envs_dir")
-            if _test_envs and Path(_test_envs).exists():
-                ENVS_DIR = Path(_test_envs)
-                fresh_env = True
-                # Use run_id as suffix for account-level name isolation
-                _run_id = _state.get("run_id", "")
-                if _run_id:
-                    _TEST_SUFFIX = _run_id[:6]  # short suffix e.g. "a44317"
-                try:
-                    _envs_display = ENVS_DIR.relative_to(MODULE_ROOT)
-                except ValueError:
-                    try:
-                        _envs_display = ENVS_DIR.relative_to(_cloud_root)
-                    except ValueError:
-                        _envs_display = ENVS_DIR
-                print(f"\n  {_cyan('●')}  Provisioned environment detected — using {_envs_display}/")
-                print(f"     FGAC quota wait and pre-flight check are disabled (fresh metastore).")
-        except Exception:
-            pass
+            if not isinstance(_test_envs, str) or not _test_envs.strip():
+                raise ValueError("test_envs_dir is missing")
+            _state_envs = Path(_test_envs).expanduser().resolve()
+            if not _state_envs.is_dir():
+                raise ValueError(f"test_envs_dir not found: {_state_envs}")
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            _state_error = str(exc)
+            _state = {}
+            _state_envs = None
+
+    if _explicit_envs and _state_error:
+        print(
+            f"WARNING: ignoring invalid integration-test state "
+            f"{PROVISION_STATE_FILE}: {_state_error}",
+            file=sys.stderr,
+        )
+    elif _state_error:
+        print(
+            f"ERROR: invalid integration-test state {PROVISION_STATE_FILE}: {_state_error}",
+            file=sys.stderr,
+        )
+        print("  Provision a test environment, or pass --envs-dir PATH (or set ENVS_DIR).", file=sys.stderr)
+        sys.exit(2)
+
+    if _explicit_envs:
+        ENVS_DIR = Path(_explicit_envs).expanduser().resolve()
+        _resolution_source = "--envs-dir" if args.envs_dir else "ENVS_DIR"
+        _resolution_state = str(PROVISION_STATE_FILE.resolve()) if _state_envs else "none (explicit override)"
+    elif _state_envs:
+        ENVS_DIR = _state_envs
+        _resolution_source = "provisioned state"
+        _resolution_state = str(PROVISION_STATE_FILE.resolve())
+    else:
+        print(f"ERROR: integration-test state not found: {PROVISION_STATE_FILE}", file=sys.stderr)
+        print("  Refusing to use the cloud wrapper's envs/ directory.", file=sys.stderr)
+        print("  Provision a test environment, or pass --envs-dir PATH (or set ENVS_DIR).", file=sys.stderr)
+        sys.exit(2)
+
+    # Valid state still supplies per-run isolation metadata when an explicit
+    # override wins. It is fresh only when both paths identify the same envs.
+    if _state_envs:
+        _run_id = _state.get("run_id", "")
+        if isinstance(_run_id, str) and _run_id:
+            _TEST_SUFFIX = _run_id[:6]
+        fresh_env = ENVS_DIR == _state_envs
+
+    if not ENVS_DIR.is_dir():
+        print(f"ERROR: resolved integration-test envs directory not found: {ENVS_DIR}", file=sys.stderr)
+        sys.exit(2)
+
+    print(
+        f"INTEGRATION ENV RESOLVED: envs_dir={ENVS_DIR} "
+        f"state={_resolution_state} source={_resolution_source}"
+    )
 
     _default_auth = ENVS_DIR / "dev" / "auth.auto.tfvars"
     # If the user passed the default auth path (from Makefile or CLI default),
@@ -7070,14 +7134,20 @@ def main() -> None:
     # Compare resolved absolute paths since args.auth_file may be relative.
     # The user/Makefile may pass a path relative to cwd (e.g. "envs/dev/..."),
     # which resolves differently from MODULE_ROOT or CLOUD_ROOT based paths.
-    _resolved_arg = str(Path(args.auth_file).resolve())
+    _resolved_arg = str(Path(args.auth_file).resolve()) if args.auth_file else ""
     _stock_defaults = {
         str((MODULE_ROOT / "envs" / "dev" / "auth.auto.tfvars").resolve()),
         str((_cloud_root / "envs" / "dev" / "auth.auto.tfvars").resolve()),
         str((Path.cwd() / "envs" / "dev" / "auth.auto.tfvars").resolve()),
     }
-    auth_file    = Path(_resolved_arg if _resolved_arg not in _stock_defaults
-                        else _default_auth).resolve()
+    auth_file = Path(
+        _resolved_arg if _resolved_arg and _resolved_arg not in _stock_defaults else _default_auth
+    ).resolve()
+    if not auth_file.exists():
+        print(f"ERROR: auth file not found: {auth_file}")
+        print("  Run from your cloud wrapper directory (genie/aws/ or genie/azure/), or pass --auth-file <path>.")
+        sys.exit(1)
+
     # Only propagate an explicitly-specified warehouse ID to scenarios.
     # Auto-discovered IDs (from _resolve_warehouse_id) are NOT propagated:
     # in fresh environments the Starter Warehouse may be non-functional, and
@@ -7089,11 +7159,6 @@ def main() -> None:
     warehouse_id = args.warehouse_id if args.warehouse_id else ""
     _display_wh  = _resolve_warehouse_id(auth_file, args.warehouse_id)
     keep_data    = args.keep_data
-
-    if not auth_file.exists():
-        print(f"ERROR: auth file not found: {auth_file}")
-        print("  Run from your cloud wrapper directory (genie/aws/ or genie/azure/), or pass --auth-file <path>.")
-        sys.exit(1)
 
     # Optional one-time nuclear cleanup of ALL FGAC policies across all catalogs.
     # This clears accumulated orphaned policies from many prior partial test runs.

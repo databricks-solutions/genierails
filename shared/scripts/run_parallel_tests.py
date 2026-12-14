@@ -102,6 +102,9 @@ def provision_for_scenario(scenario, env_file, cloud, suite_id, log_dir=None):
 
 def run_scenario(scenario, auth_file, state_file, run_id, cloud, suite_id, log_dir=None):
     env = os.environ.copy()
+    # The child must resolve its environment from this scenario's provisioned
+    # state, never from the Makefile's ambient stock envs/ directory.
+    env.pop("ENVS_DIR", None)
     env["CLOUD_PROVIDER"] = cloud
     env["CLOUD_ROOT"] = str(CLOUD_ROOT)
     env["_PARALLEL_STATE_FILE"] = state_file

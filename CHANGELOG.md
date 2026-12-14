@@ -13,6 +13,10 @@ current version is in [`shared/VERSION`](shared/VERSION).
 
 ## [Unreleased]
 
+- Refuse integration-test runs without provisioned test state or an explicit
+  environment-directory override, instead of falling back to a cloud wrapper's
+  real `envs/` directory.
+
 ### Breaking
 
 - **Deterministic governance is the default.** Environments that never set
