@@ -2993,11 +2993,26 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	}; \
 	echo ""; \
 	echo "── Phase 2: Provision fresh integration-test environment"; \
+	TEARDOWN_STARTED=0; \
+	_cleanup_on_signal() { \
+		_sig="$$1"; \
+		_code="$$2"; \
+		echo ""; \
+		echo "  Received SIG$$_sig — running teardown before exit."; \
+		if [ "$$TEARDOWN_STARTED" -eq 0 ]; then \
+			TEARDOWN_STARTED=1; \
+			CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; \
+		fi; \
+		exit "$$_code"; \
+	}; \
+	trap '_cleanup_on_signal INT 130' INT; \
+	trap '_cleanup_on_signal TERM 143' TERM; \
 	CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) provision --force --env-file "$(ACCOUNT_ADMIN_ENV)"; \
 	PROVISION_EXIT=$$?; \
 	if [ "$$PROVISION_EXIT" -ne 0 ]; then \
 		echo ""; \
 		echo "  ERROR: Provisioning failed (exit $$PROVISION_EXIT). Running teardown in case provisioning partially succeeded."; \
+		TEARDOWN_STARTED=1; \
 		CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; \
 		TEARDOWN_EXIT=$$?; \
 		if [ "$$TEARDOWN_EXIT" -ne 0 ]; then \
@@ -3015,6 +3030,8 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	TEST_EXIT=$$?; \
 	echo ""; \
 	echo "── Phase 4: Teardown (always runs)"; \
+	trap - INT TERM; \
+	TEARDOWN_STARTED=1; \
 	CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; \
 	TEARDOWN_EXIT=$$?; \
 	echo ""; \

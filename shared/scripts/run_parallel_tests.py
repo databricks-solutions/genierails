@@ -63,7 +63,17 @@ def _bold(s): return f"\033[1m{s}\033[0m"
 def provision_for_scenario(scenario, env_file, cloud, suite_id, log_dir=None):
     state_file = SCRIPT_DIR / f".test_env_state.{cloud}.{suite_id}.{scenario}.json"
     if state_file.exists():
-        state_file.unlink()
+        print(f"  [{_ts()}] {_yellow(scenario)}: existing state file found; tearing down before provisioning...")
+        if teardown_scenario(scenario, str(state_file), env_file, cloud):
+            try:
+                state_file.unlink()
+            except FileNotFoundError:
+                pass
+        else:
+            print(f"  [{_ts()}] {_red(scenario)}: refusing to overwrite state after teardown failure")
+            return {"scenario": scenario, "status": "provision_failed",
+                    "error": "existing state teardown failed",
+                    "teardown_failed": True}
 
     env = os.environ.copy()
     env["CLOUD_PROVIDER"] = cloud
@@ -78,11 +88,31 @@ def provision_for_scenario(scenario, env_file, cloud, suite_id, log_dir=None):
         env.pop(k, None)
 
     print(f"  [{_ts()}] {_bold(scenario)}: provisioning...")
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT_DIR / "provision_test_env.py"),
-         "provision", "--force", "--env-file", str(env_file)],
-        cwd=str(CLOUD_ROOT), env=env, capture_output=True, text=True, timeout=1800,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT_DIR / "provision_test_env.py"),
+             "provision", "--force", "--env-file", str(env_file)],
+            cwd=str(CLOUD_ROOT), env=env, capture_output=True, text=True, timeout=1800,
+        )
+    except subprocess.TimeoutExpired as exc:
+        print(f"  [{_ts()}] {_red(scenario)}: provisioning TIMED OUT")
+        teardown_ok = True
+        if state_file.exists():
+            print(f"  [{_ts()}] {_yellow(scenario)}: tearing down timed-out provision...")
+            teardown_ok = teardown_scenario(scenario, str(state_file), env_file, cloud)
+        if log_dir:
+            log_file = Path(log_dir) / f"{scenario}.provision.log"
+            with open(log_file, "w") as f:
+                f.write(f"# Provision TIMED OUT for {scenario} ({cloud})\n")
+                f.write("=" * 72 + "\n\n")
+                f.write("=== STDOUT ===\n")
+                f.write((exc.stdout or "") if isinstance(exc.stdout, str) else (exc.stdout or b"").decode(errors="replace"))
+                f.write("\n=== STDERR ===\n")
+                f.write((exc.stderr or "") if isinstance(exc.stderr, str) else (exc.stderr or b"").decode(errors="replace"))
+            print(f"    | Full log: {log_file}")
+        return {"scenario": scenario, "status": "provision_failed",
+                "error": "provision timed out",
+                "teardown_failed": not teardown_ok}
     if result.returncode != 0 or not state_file.exists():
         print(f"  [{_ts()}] {_red(scenario)}: provisioning FAILED")
         teardown_ok = True
@@ -413,9 +443,19 @@ def main():
                 s = futures[f]
                 try:
                     result = f.result()
+                    if provision_results[s].get("teardown_failed"):
+                        result["teardown_failed"] = True
+                        if result.get("status") == "provisioned":
+                            result["status"] = "provision_failed"
+                            result["error"] = "previous teardown failed"
                     provision_results[s] = result
                 except Exception as exc:
-                    provision_results[s] = {"scenario": s, "status": "provision_failed", "error": str(exc)}
+                    provision_results[s] = {
+                        "scenario": s,
+                        "status": "provision_failed",
+                        "error": str(exc),
+                        "teardown_failed": provision_results[s].get("teardown_failed", False),
+                    }
 
     provisioned = {k: v for k, v in provision_results.items() if v["status"] == "provisioned"}
     failed_prov = {k: v for k, v in provision_results.items() if v["status"] != "provisioned"}
@@ -475,8 +515,9 @@ def main():
         finally:
             if not keep_envs and "state_file" in info:
                 teardown_ok = teardown_scenario(scenario, info["state_file"], env_file, cloud, suffix=suffix)
-                try: Path(info["state_file"]).unlink()
-                except Exception: pass
+                if teardown_ok:
+                    try: Path(info["state_file"]).unlink()
+                    except Exception: pass
                 if result is not None and not teardown_ok:
                     result["teardown_failed"] = True
                     if result.get("status") == "passed":

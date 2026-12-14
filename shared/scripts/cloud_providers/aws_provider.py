@@ -309,6 +309,19 @@ def _delete_iam_role(cfg: dict, role_name: str, region: str) -> None:
         raise
 
 
+def _is_not_found_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    if any(token in text for token in ("nosuchbucket", "nosuchentity", "not found", "notfound", "404")):
+        return True
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        if response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
+            return True
+        code = str(response.get("Error", {}).get("Code", "")).lower()
+        return code in ("404", "nosuchbucket", "nosuchentity", "notfound")
+    return False
+
+
 # ---------------------------------------------------------------------------
 # AWSProvider — implements the CloudProvider interface
 # ---------------------------------------------------------------------------
@@ -476,15 +489,20 @@ class AWSProvider(CloudProvider):
                 state.pop("iam_role_name", None)
                 state.pop("iam_role_arn", None)
             except Exception as exc:
-                failures.append(f"IAM role {iam_role_name}: {exc}")
-                _warn(f"Could not delete IAM role {iam_role_name!r}: {exc}")
-                if "ExpiredToken" in str(exc) or "expired" in str(exc).lower():
-                    _warn("Your AWS session token has expired.  To retry with fresh credentials:")
-                    _warn("  1. Export new tokens:  AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_SESSION_TOKEN=...")
-                    _warn("  2. Re-run teardown:    python scripts/provision_test_env.py teardown")
-                    _warn("  Or delete manually:   AWS Console → IAM → Roles → search for the name above.")
+                if _is_not_found_error(exc):
+                    _ok(f"IAM role already absent: {iam_role_name}")
+                    state.pop("iam_role_name", None)
+                    state.pop("iam_role_arn", None)
                 else:
-                    _warn("Delete it manually in the AWS console: IAM → Roles → search for the name above.")
+                    failures.append(f"IAM role {iam_role_name}: {exc}")
+                    _warn(f"Could not delete IAM role {iam_role_name!r}: {exc}")
+                    if "ExpiredToken" in str(exc) or "expired" in str(exc).lower():
+                        _warn("Your AWS session token has expired.  To retry with fresh credentials:")
+                        _warn("  1. Export new tokens:  AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_SESSION_TOKEN=...")
+                        _warn("  2. Re-run teardown:    python scripts/provision_test_env.py teardown")
+                        _warn("  Or delete manually:   AWS Console → IAM → Roles → search for the name above.")
+                    else:
+                        _warn("Delete it manually in the AWS console: IAM → Roles → search for the name above.")
         else:
             _step("No IAM role in state — skipping IAM deletion")
 
@@ -496,8 +514,13 @@ class AWSProvider(CloudProvider):
                 state.pop("ext_loc_prefix", None)
                 prefix_deleted = True
             except Exception as exc:
-                failures.append(f"S3 prefix s3://{bucket_name}/{ext_loc_prefix}: {exc}")
-                _warn(f"Could not clean S3 prefix: {exc}")
+                if _is_not_found_error(exc):
+                    _ok(f"S3 bucket already absent while deleting prefix: s3://{bucket_name}")
+                    state.pop("ext_loc_prefix", None)
+                    prefix_deleted = True
+                else:
+                    failures.append(f"S3 prefix s3://{bucket_name}/{ext_loc_prefix}: {exc}")
+                    _warn(f"Could not clean S3 prefix: {exc}")
         elif not ext_loc_prefix:
             prefix_deleted = True
         if bucket_name and bucket_created:
@@ -507,9 +530,14 @@ class AWSProvider(CloudProvider):
                 state.pop("bucket_name", None)
                 state.pop("bucket_created", None)
             except Exception as exc:
-                failures.append(f"S3 bucket s3://{bucket_name}: {exc}")
-                _warn(f"Could not delete S3 bucket: {exc}")
-                _warn(f"Delete it manually: aws s3 rb s3://{bucket_name} --force")
+                if _is_not_found_error(exc):
+                    _ok(f"S3 bucket already absent: s3://{bucket_name}")
+                    state.pop("bucket_name", None)
+                    state.pop("bucket_created", None)
+                else:
+                    failures.append(f"S3 bucket s3://{bucket_name}: {exc}")
+                    _warn(f"Could not delete S3 bucket: {exc}")
+                    _warn(f"Delete it manually: aws s3 rb s3://{bucket_name} --force")
         elif bucket_name:
             _ok(f"Bucket s3://{bucket_name} was pre-existing — not deleted.")
             if prefix_deleted:

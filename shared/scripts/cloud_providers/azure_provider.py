@@ -75,6 +75,16 @@ class AzureProvider(CloudProvider):
         # Storage account name: must be globally unique, 3-24 lowercase alphanumeric
         sa_name = f"genietest{run_id}"[:24].lower()
         container_name = "genie-test"
+        ac_name = f"genie-test-ac-{run_id}"
+        if state is not None:
+            state.update({
+                "azure_storage_account_name": sa_name,
+                "azure_container_name": container_name,
+                "azure_resource_group": resource_group,
+                "azure_access_connector_name": ac_name,
+            })
+            if save_state:
+                save_state(state)
 
         _step(f"Creating Azure Storage Account: {sa_name}")
         storage_client = StorageManagementClient(credential, subscription_id)
@@ -92,14 +102,8 @@ class AzureProvider(CloudProvider):
         )
         poller.result()
         _ok(f"Storage account created: {sa_name}")
-        if state is not None:
-            state.update({
-                "azure_storage_account_name": sa_name,
-                "azure_container_name": container_name,
-                "azure_resource_group": resource_group,
-            })
-            if save_state:
-                save_state(state)
+        if state is not None and save_state:
+            save_state(state)
 
         # Create blob container
         _step(f"Creating container: {container_name}")
@@ -115,7 +119,6 @@ class AzureProvider(CloudProvider):
         from azure.mgmt.databricks import AzureDatabricksManagementClient
         from azure.mgmt.databricks.models import AccessConnector, ManagedServiceIdentity
 
-        ac_name = f"genie-test-ac-{run_id}"
         db_client = AzureDatabricksManagementClient(credential, subscription_id)
 
         poller = db_client.access_connectors.begin_create_or_update(
@@ -132,10 +135,7 @@ class AzureProvider(CloudProvider):
         ac_principal_id = ac.identity.principal_id
         _ok(f"Access Connector created: {ac_name} (principal: {ac_principal_id})")
         if state is not None:
-            state.update({
-                "azure_access_connector_id": ac_id,
-                "azure_access_connector_name": ac_name,
-            })
+            state["azure_access_connector_id"] = ac_id
             if save_state:
                 save_state(state)
 
@@ -248,6 +248,8 @@ class AzureProvider(CloudProvider):
                 _ok(f"Access Connector deleted: {ac_name}")
                 state.pop("azure_access_connector_name", None)
                 state.pop("azure_access_connector_id", None)
+                if not state.get("azure_storage_account_name"):
+                    state.pop("azure_resource_group", None)
             except Exception as exc:
                 failures.append(f"Access Connector {ac_name}: {exc}")
                 _warn(f"Could not delete Access Connector: {exc}")
@@ -263,7 +265,8 @@ class AzureProvider(CloudProvider):
                 _ok(f"Storage Account deleted: {sa_name}")
                 state.pop("azure_storage_account_name", None)
                 state.pop("azure_container_name", None)
-                state.pop("azure_resource_group", None)
+                if not state.get("azure_access_connector_name"):
+                    state.pop("azure_resource_group", None)
             except Exception as exc:
                 failures.append(f"Storage Account {sa_name}: {exc}")
                 _warn(f"Could not delete Storage Account: {exc}")

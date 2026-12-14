@@ -1,6 +1,9 @@
 import os
+import json
+import signal
 import stat
 import subprocess
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -201,6 +204,105 @@ def test_test_ci_tears_down_after_integration_failure(tmp_path):
     assert "CI Pipeline FAILED (integration tests)" in result.stdout
 
 
+@pytest.mark.parametrize(("sig", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_test_ci_signal_trap_tears_down_after_provision(tmp_path, sig, exit_code):
+    log = tmp_path / "python.log"
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir()
+    python = stub_dir / "python3"
+    python.write_text(
+        "#!/bin/sh\n"
+        "case \"$*\" in\n"
+        "  *\"check_deps.py\"*) exit 0 ;;\n"
+        "  *\"databricks_compute.py\"*) exit 0 ;;\n"
+        "  *\"ci_guard.py ci-status\"*) echo genierails-ci-status:v1:not-ci; exit 0 ;;\n"
+        "  *\"ci_guard.py apply\"*) echo genierails-ci-guard:v1:allowed; exit 0 ;;\n"
+        "  *\"-m pytest tests/\"*) exit 0 ;;\n"
+        "  *\"provision_test_env.py provision\"*) echo provision >> \"$GENIERAILS_STUB_LOG\"; exit 0 ;;\n"
+        "  *\"run_integration_tests.py\"*) echo integration >> \"$GENIERAILS_STUB_LOG\"; sleep 30; exit 0 ;;\n"
+        "  *\"provision_test_env.py teardown\"*) echo teardown >> \"$GENIERAILS_STUB_LOG\"; exit 0 ;;\n"
+        "esac\n"
+        "echo unexpected:$* >> \"$GENIERAILS_STUB_LOG\"\n"
+        "exit 99\n"
+    )
+    python.chmod(0o755)
+    account_env = tmp_path / "account-admin.aws.env"
+    account_env.write_text("DATABRICKS_ACCOUNT_ID=a\n")
+    cloud_root = tmp_path / "aws"
+    cloud_root.mkdir()
+    proc = subprocess.Popen(
+        [
+            "make",
+            "--no-print-directory",
+            "test-ci",
+            f"CLOUD_ROOT={cloud_root}",
+            f"SHARED_ROOT={ROOT / 'shared'}",
+            f"ACCOUNT_ADMIN_ENV={account_env}",
+        ],
+        cwd=ROOT / "aws",
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=_clean_env(
+            PATH=f"{stub_dir}{os.pathsep}{os.environ['PATH']}",
+            GENIERAILS_STUB_LOG=str(log),
+            GENIERAILS_ALLOW_CI_APPLY="1",
+        ),
+        start_new_session=True,
+    )
+    try:
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if log.exists() and "integration" in log.read_text():
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("integration phase did not start")
+        os.killpg(proc.pid, sig)
+        stdout, stderr = proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+
+    assert proc.returncode != 0, stdout + stderr
+    assert f"Error {exit_code}" in stderr
+    assert log.read_text().splitlines() == ["provision", "integration", "teardown"]
+    assert f"Received SIG{sig.name.removeprefix('SIG')}" in stdout
+
+
+def test_save_state_uses_atomic_replace_and_writes_valid_json(tmp_path, monkeypatch):
+    state_file = tmp_path / ".test_env_state.aws.json"
+    replace_calls = []
+    real_replace = os.replace
+    monkeypatch.setattr(provision_test_env, "STATE_FILE", state_file)
+
+    def recording_replace(src, dst):
+        replace_calls.append((src, dst))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(provision_test_env.os, "replace", recording_replace)
+
+    provision_test_env._save_state({"workspace_id": 123})
+
+    assert replace_calls
+    assert replace_calls[-1][1] == state_file
+    assert json.loads(state_file.read_text()) == {"workspace_id": 123}
+    assert not list(tmp_path.glob(f".{state_file.name}.*.tmp"))
+
+
+def test_teardown_refuses_corrupt_state_file(tmp_path, monkeypatch):
+    state_file = tmp_path / ".test_env_state.aws.json"
+    state_file.write_text("{not json")
+    monkeypatch.setattr(provision_test_env, "STATE_FILE", state_file)
+
+    with pytest.raises(SystemExit) as exc:
+        provision_test_env.cmd_teardown()
+
+    assert exc.value.code == 1
+    assert state_file.read_text() == "{not json"
+
+
 def test_aws_storage_setup_persists_state_after_each_created_resource(monkeypatch):
     from scripts.cloud_providers import aws_provider
 
@@ -267,15 +369,41 @@ def test_aws_teardown_keeps_failed_delete_entries(monkeypatch):
     assert state["bucket_created"] is True
 
 
+def test_aws_teardown_treats_not_found_as_success(monkeypatch):
+    from scripts.cloud_providers import aws_provider
+
+    state = {
+        "iam_role_name": "genie-test-uc-role-run",
+        "iam_role_arn": "arn",
+        "bucket_name": "bucket",
+        "bucket_created": True,
+        "ext_loc_prefix": "genie-test-run",
+        "region": "us-east-1",
+    }
+    monkeypatch.setattr(aws_provider, "_delete_iam_role", lambda *args: (_ for _ in ()).throw(RuntimeError("NoSuchEntity")))
+    monkeypatch.setattr(aws_provider, "_delete_s3_prefix", lambda *args: (_ for _ in ()).throw(RuntimeError("NoSuchBucket")))
+    monkeypatch.setattr(aws_provider, "_delete_s3_bucket", lambda *args: (_ for _ in ()).throw(RuntimeError("404")))
+
+    failures = aws_provider.AWSProvider().teardown_storage({}, state)
+
+    assert failures == []
+    assert "iam_role_name" not in state
+    assert "iam_role_arn" not in state
+    assert "ext_loc_prefix" not in state
+    assert "bucket_name" not in state
+    assert "bucket_created" not in state
+
+
 class _DeleteAPI:
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, error=None):
         self.fail = fail
+        self.error = error or RuntimeError("delete denied")
         self.calls = []
 
     def delete(self, *args, **kwargs):
         self.calls.append((args, kwargs))
         if self.fail:
-            raise RuntimeError("delete denied")
+            raise self.error
 
 
 class _TeardownAccountClient:
@@ -339,6 +467,65 @@ def test_storage_credential_delete_error_is_nonzero_and_keeps_record(monkeypatch
     assert saved[-1]["storage_credential_id"] == "cred-id"
 
 
+def test_storage_credential_not_found_is_success_and_drops_record(monkeypatch):
+    state = {
+        "cloud_provider": "aws",
+        "workspace_id": 123,
+        "workspace_name": "ws",
+        "metastore_id": "ms",
+        "metastore_name": "metastore",
+        "account_id": "account",
+        "sp_client_id": "client",
+        "storage_credential_name": "test-ext-loc-cred",
+        "storage_credential_id": "cred-id",
+    }
+    account_client = _TeardownAccountClient()
+    account_client.storage_credentials = _DeleteAPI(
+        fail=True,
+        error=RuntimeError("RESOURCE_DOES_NOT_EXIST: credential not found"),
+    )
+    _saved, cleared = _run_teardown(
+        monkeypatch,
+        state,
+        account_client,
+        _TeardownProvider(),
+    )
+
+    provision_test_env.cmd_teardown()
+
+    assert cleared == [True]
+    assert "storage_credential_name" not in state
+    assert "storage_credential_id" not in state
+
+
+def test_teardown_calls_provider_workspace_delete_when_only_name_is_recorded(monkeypatch):
+    state = {
+        "cloud_provider": "azure",
+        "workspace_name": "ws-by-name",
+        "account_id": "account",
+        "sp_client_id": "client",
+    }
+    calls = []
+
+    class _AzureLikeProvider(_TeardownProvider):
+        account_host = "https://accounts.azuredatabricks.net"
+
+        def teardown_workspace(self, _cfg, current_state):
+            calls.append(current_state["workspace_name"])
+
+    _saved, cleared = _run_teardown(
+        monkeypatch,
+        state,
+        _TeardownAccountClient(),
+        _AzureLikeProvider(),
+    )
+
+    provision_test_env.cmd_teardown()
+
+    assert calls == ["ws-by-name"]
+    assert cleared == [True]
+
+
 def test_successful_teardown_removes_entries_and_clears_state(monkeypatch):
     state = {
         "cloud_provider": "aws",
@@ -369,3 +556,118 @@ def test_successful_teardown_removes_entries_and_clears_state(monkeypatch):
     assert "metastore_id" not in state
     assert "admin_group_id" not in state
     assert "workspace_id" not in state
+
+
+def test_workspace_rest_create_saves_workspace_id_before_polling(monkeypatch):
+    state = {"workspace_name": "ws"}
+    snapshots = []
+    monkeypatch.setattr(provision_test_env, "_oauth_token", lambda *args: "token")
+    monkeypatch.setattr(
+        provision_test_env,
+        "_account_post",
+        lambda *args: {"workspace_id": 987},
+    )
+    monkeypatch.setattr(
+        provision_test_env,
+        "_account_get",
+        lambda *args: {"workspace_status": "RUNNING", "deployment_name": "dbc-987"},
+    )
+    monkeypatch.setattr(provision_test_env.time, "sleep", lambda _seconds: None)
+
+    ws_id, ws_host = provision_test_env._create_serverless_workspace_rest(
+        "account",
+        "client",
+        "secret",
+        "ws",
+        "us-east-1",
+        state=state,
+        save_state=lambda current: snapshots.append(dict(current)),
+    )
+
+    assert ws_id == 987
+    assert ws_host == "https://dbc-987.cloud.databricks.com"
+    assert snapshots[0]["workspace_id"] == 987
+    assert snapshots[0]["workspace_name"] == "ws"
+
+
+def test_metastore_create_failure_saves_cleanup_progress(monkeypatch, tmp_path):
+    from scripts.cloud_providers.base import StorageResult
+
+    saved = []
+    monkeypatch.setattr(provision_test_env, "STATE_FILE", tmp_path / ".test_env_state.aws.json")
+    monkeypatch.setattr(provision_test_env.uuid, "uuid4", lambda: SimpleNamespace(hex="abcdef123456"))
+    monkeypatch.setattr(provision_test_env, "_save_state", lambda current: saved.append(dict(current)))
+    monkeypatch.setattr(provision_test_env, "_load_state", lambda: None)
+
+    class _Provider:
+        account_host = "https://accounts.cloud.databricks.com"
+
+        def validate_config(self, _cfg):
+            pass
+
+        def get_region(self, _cfg):
+            return "us-east-1"
+
+        def setup_storage(self, _cfg, _run_id, _region, _account_id, state=None, save_state=None):
+            state["bucket_name"] = "bucket"
+            save_state(state)
+            return StorageResult(storage_url="s3://bucket/prefix", credential_name="cred")
+
+        def storage_url_for_ext_location(self, storage_result, _run_id):
+            return storage_result.storage_url
+
+        def state_extras(self, _storage_result):
+            return {}
+
+        def workspace_create_kwargs(self, _region):
+            return {}
+
+        def create_workspace(self, _cfg, _ws_name, _region, _account_client):
+            return 123, "https://ws"
+
+        def teardown_workspace(self, _cfg, _state):
+            pass
+
+        def teardown_storage(self, _cfg, state):
+            state.pop("bucket_name", None)
+            return []
+
+    class _Groups:
+        def create(self, **_kwargs):
+            return SimpleNamespace(id="group-id", members=[])
+
+        def delete(self, id):
+            assert id == "group-id"
+
+    class _Metastores:
+        def create(self, **_kwargs):
+            raise RuntimeError("metastore limit")
+
+    class _Account:
+        service_principals = SimpleNamespace(list=lambda **_kwargs: [])
+        groups = _Groups()
+        metastores = _Metastores()
+
+    import databricks.sdk
+
+    monkeypatch.setattr(provision_test_env, "_get_cloud_provider", lambda _cfg: _Provider())
+    monkeypatch.setattr(databricks.sdk, "AccountClient", lambda **_kwargs: _Account())
+
+    with pytest.raises(RuntimeError, match="metastore limit"):
+        provision_test_env.cmd_provision(
+            {
+                "CLOUD_PROVIDER": "aws",
+                "DATABRICKS_ACCOUNT_ID": "account",
+                "DATABRICKS_CLIENT_ID": "client",
+                "DATABRICKS_CLIENT_SECRET": "secret",
+                "DATABRICKS_AWS_REGION": "us-east-1",
+            },
+            env_file=tmp_path / "account.env",
+        )
+
+    assert any(snapshot.get("bucket_name") == "bucket" for snapshot in saved)
+    assert any("bucket_name" not in snapshot for snapshot in saved)
+    assert any(snapshot.get("workspace_id") == 123 for snapshot in saved)
+    assert any("workspace_id" not in snapshot for snapshot in saved)
+    assert any(snapshot.get("admin_group_id") == "group-id" for snapshot in saved)
+    assert any("admin_group_id" not in snapshot for snapshot in saved)
