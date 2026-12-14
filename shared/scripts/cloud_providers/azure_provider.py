@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import time
+from collections.abc import Callable
 from typing import Any
 
 from .base import CloudProvider, StorageResult, CredentialResult
@@ -40,7 +41,15 @@ class AzureProvider(CloudProvider):
     def get_region(self, cfg: dict[str, str]) -> str:
         return cfg["AZURE_REGION"]
 
-    def setup_storage(self, cfg: dict[str, str], run_id: str, region: str, account_id: str) -> StorageResult:
+    def setup_storage(
+        self,
+        cfg: dict[str, str],
+        run_id: str,
+        region: str,
+        account_id: str,
+        state: dict | None = None,
+        save_state: Callable[[dict], None] | None = None,
+    ) -> StorageResult:
         _ensure_azure_deps()
         from azure.identity import ClientSecretCredential
         from azure.mgmt.storage import StorageManagementClient
@@ -83,6 +92,14 @@ class AzureProvider(CloudProvider):
         )
         poller.result()
         _ok(f"Storage account created: {sa_name}")
+        if state is not None:
+            state.update({
+                "azure_storage_account_name": sa_name,
+                "azure_container_name": container_name,
+                "azure_resource_group": resource_group,
+            })
+            if save_state:
+                save_state(state)
 
         # Create blob container
         _step(f"Creating container: {container_name}")
@@ -90,6 +107,8 @@ class AzureProvider(CloudProvider):
             resource_group, sa_name, container_name, {}
         )
         _ok(f"Container created: {container_name}")
+        if state is not None and save_state:
+            save_state(state)
 
         # Create Access Connector for Databricks
         _step("Creating Databricks Access Connector")
@@ -112,6 +131,13 @@ class AzureProvider(CloudProvider):
         ac_id = ac.id
         ac_principal_id = ac.identity.principal_id
         _ok(f"Access Connector created: {ac_name} (principal: {ac_principal_id})")
+        if state is not None:
+            state.update({
+                "azure_access_connector_id": ac_id,
+                "azure_access_connector_name": ac_name,
+            })
+            if save_state:
+                save_state(state)
 
         # Assign Storage Blob Data Contributor to the Access Connector's managed identity
         _step("Assigning Storage Blob Data Contributor role")
@@ -146,6 +172,8 @@ class AzureProvider(CloudProvider):
             else:
                 raise
         _ok("Role assignment created")
+        if state is not None and save_state:
+            save_state(state)
 
         # Wait for role assignment propagation
         _warn("Waiting 30s for Azure role assignment propagation...")
@@ -191,7 +219,8 @@ class AzureProvider(CloudProvider):
         # Azure doesn't need post-registration trust policy tightening
         pass
 
-    def teardown_storage(self, cfg: dict[str, str], state: dict) -> None:
+    def teardown_storage(self, cfg: dict[str, str], state: dict) -> list[str]:
+        failures: list[str] = []
         _ensure_azure_deps()
         from azure.identity import ClientSecretCredential, DefaultAzureCredential
 
@@ -217,7 +246,10 @@ class AzureProvider(CloudProvider):
                 poller = db_client.access_connectors.begin_delete(resource_group, ac_name)
                 poller.result()
                 _ok(f"Access Connector deleted: {ac_name}")
+                state.pop("azure_access_connector_name", None)
+                state.pop("azure_access_connector_id", None)
             except Exception as exc:
+                failures.append(f"Access Connector {ac_name}: {exc}")
                 _warn(f"Could not delete Access Connector: {exc}")
 
         # Delete Storage Account (includes container and all data)
@@ -229,8 +261,13 @@ class AzureProvider(CloudProvider):
                 storage_client = StorageManagementClient(credential, subscription_id)
                 storage_client.storage_accounts.delete(resource_group, sa_name)
                 _ok(f"Storage Account deleted: {sa_name}")
+                state.pop("azure_storage_account_name", None)
+                state.pop("azure_container_name", None)
+                state.pop("azure_resource_group", None)
             except Exception as exc:
+                failures.append(f"Storage Account {sa_name}: {exc}")
                 _warn(f"Could not delete Storage Account: {exc}")
+        return failures
 
     def workspace_create_kwargs(self, region: str) -> dict:
         return {"location": region}
@@ -371,6 +408,7 @@ class AzureProvider(CloudProvider):
             _ok(f"Workspace deleted: {ws_name}")
         except Exception as exc:
             _warn(f"Could not delete workspace via ARM: {exc}")
+            raise
 
     def state_extras(self, storage_result: StorageResult) -> dict:
         return {

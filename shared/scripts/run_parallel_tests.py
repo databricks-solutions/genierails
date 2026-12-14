@@ -85,6 +85,10 @@ def provision_for_scenario(scenario, env_file, cloud, suite_id, log_dir=None):
     )
     if result.returncode != 0 or not state_file.exists():
         print(f"  [{_ts()}] {_red(scenario)}: provisioning FAILED")
+        teardown_ok = True
+        if state_file.exists():
+            print(f"  [{_ts()}] {_yellow(scenario)}: tearing down partial provision...")
+            teardown_ok = teardown_scenario(scenario, str(state_file), env_file, cloud)
         if log_dir:
             log_file = Path(log_dir) / f"{scenario}.provision.log"
             with open(log_file, "w") as f:
@@ -97,7 +101,8 @@ def provision_for_scenario(scenario, env_file, cloud, suite_id, log_dir=None):
                 f.write(result.stderr or "(empty)\n")
             print(f"    | Full log: {log_file}")
         return {"scenario": scenario, "status": "provision_failed",
-                "error": (result.stdout or "")[-300:]}
+                "error": (result.stdout or "")[-300:],
+                "teardown_failed": not teardown_ok}
 
     state = json.loads(state_file.read_text())
     print(f"  [{_ts()}] {_green(scenario)}: provisioned ({state.get('workspace_name', '?')})")
@@ -317,8 +322,10 @@ def teardown_scenario(scenario, state_file, env_file, cloud, suffix=""):
     )
     if result.returncode == 0:
         print(f"  [{_ts()}] {scenario}: teardown complete")
+        return True
     else:
         print(f"  [{_ts()}] {_yellow(scenario)}: teardown had errors")
+        return False
 
 
 def main():
@@ -425,40 +432,55 @@ def main():
     fail_fast = not args.no_fail_fast
     _abort = False  # Set on first failure to skip remaining scenarios (if fail-fast)
 
+    def _crash_result(scenario, exc):
+        print(f"  [{_ts()}] {_red(scenario)}: CRASHED — {exc}")
+        if log_dir:
+            crash_log = Path(log_dir) / f"{scenario}.CRASH.log"
+            import traceback
+            with open(crash_log, "w") as cf:
+                cf.write(f"# Scenario {scenario} crashed\n")
+                cf.write(f"# Exception: {exc}\n\n")
+                traceback.print_exc(file=cf)
+        return {"scenario": scenario, "status": "failed", "elapsed": 0}
+
     def run_and_teardown(scenario, info):
         nonlocal _abort
         suffix = info.get("run_id", "")[:6]
-        if _abort and fail_fast:
+        result = None
+        try:
+            if _abort and fail_fast:
+                result = {"scenario": scenario, "status": "skipped", "elapsed": 0}
+                return result
+            # Validate auth file exists before running (catch missing files early)
+            auth = info.get("auth_file", "")
+            if not Path(auth).exists():
+                print(f"  [{_ts()}] {_red(scenario)}: auth file not found: {auth}")
+                result = {"scenario": scenario, "status": "failed", "elapsed": 0}
+                return result
+            try:
+                result = run_scenario(
+                    scenario,
+                    auth,
+                    info["state_file"],
+                    info["run_id"],
+                    cloud,
+                    suite_id,
+                    log_dir=str(log_dir),
+                )
+            except Exception as exc:
+                result = _crash_result(scenario, exc)
+            if result["status"] != "passed":
+                _abort = True
+            return result
+        finally:
             if not keep_envs and "state_file" in info:
-                teardown_scenario(scenario, info["state_file"], env_file, cloud, suffix=suffix)
+                teardown_ok = teardown_scenario(scenario, info["state_file"], env_file, cloud, suffix=suffix)
                 try: Path(info["state_file"]).unlink()
                 except Exception: pass
-            return {"scenario": scenario, "status": "skipped", "elapsed": 0}
-        # Validate auth file exists before running (catch missing files early)
-        auth = info.get("auth_file", "")
-        if not Path(auth).exists():
-            print(f"  [{_ts()}] {_red(scenario)}: auth file not found: {auth}")
-            if not keep_envs and "state_file" in info:
-                teardown_scenario(scenario, info["state_file"], env_file, cloud, suffix=suffix)
-                try: Path(info["state_file"]).unlink()
-                except Exception: pass
-            return {"scenario": scenario, "status": "failed", "elapsed": 0}
-        result = run_scenario(
-            scenario,
-            auth,
-            info["state_file"],
-            info["run_id"],
-            cloud,
-            suite_id,
-            log_dir=str(log_dir),
-        )
-        if result["status"] != "passed":
-            _abort = True
-        if not keep_envs and "state_file" in info:
-            teardown_scenario(scenario, info["state_file"], env_file, cloud, suffix=suffix)
-            try: Path(info["state_file"]).unlink()
-            except Exception: pass
-        return result
+                if result is not None and not teardown_ok:
+                    result["teardown_failed"] = True
+                    if result.get("status") == "passed":
+                        result["status"] = "teardown_failed"
 
     with ThreadPoolExecutor(max_workers=max_parallel) as executor:
         futures = {executor.submit(run_and_teardown, s, info): s for s, info in provisioned.items()}
@@ -467,17 +489,8 @@ def main():
             try:
                 test_results[s] = f.result()
             except Exception as exc:
-                print(f"  [{_ts()}] {_red(s)}: CRASHED — {exc}")
-                test_results[s] = {"scenario": s, "status": "failed", "elapsed": 0}
+                test_results[s] = _crash_result(s, exc)
                 _abort = True
-                # Save crash info to log
-                if log_dir:
-                    crash_log = Path(log_dir) / f"{s}.CRASH.log"
-                    import traceback
-                    with open(crash_log, "w") as cf:
-                        cf.write(f"# Scenario {s} crashed\n")
-                        cf.write(f"# Exception: {exc}\n\n")
-                        traceback.print_exc(file=cf)
 
     print()
 
@@ -489,17 +502,24 @@ def main():
     for s in scenarios:
         if s in failed_prov:
             print(f"  {s:<22}  {_red('PROVISION FAILED')}")
+            if failed_prov[s].get("teardown_failed"):
+                print(f"  {'':<22}  {_yellow('TEARDOWN FAILED')}")
             all_passed = False
         elif s in test_results:
             r = test_results[s]
             e = r.get("elapsed", 0)
             if r["status"] == "passed":
                 print(f"  {s:<22}  {_green(f'PASSED  ({e:.0f}s)')}")
+            elif r["status"] == "teardown_failed":
+                print(f"  {s:<22}  {_red(f'TEARDOWN FAILED  ({e:.0f}s)')}")
+                all_passed = False
             elif r["status"] == "skipped":
                 print(f"  {s:<22}  {_yellow('SKIPPED  (fail-fast)')}")
                 all_passed = False
             else:
                 print(f"  {s:<22}  {_red(f'FAILED  ({e:.0f}s)')}")
+                if r.get("teardown_failed"):
+                    print(f"  {'':<22}  {_yellow('TEARDOWN FAILED')}")
                 all_passed = False
         else:
             print(f"  {s:<22}  {_yellow('NOT RUN')}")

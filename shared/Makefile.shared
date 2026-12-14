@@ -2978,7 +2978,7 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	@#
 	@# Example (GitHub Actions):
 	@#   - run: make test-ci ACCOUNT_ADMIN_ENV=$${{ secrets.ADMIN_ENV_FILE }}
-	@set -e; \
+	@set +e; \
 	echo ""; \
 	echo "╔══════════════════════════════════════════════════════════════╗"; \
 	echo "║              CI Pipeline: provision → test → teardown        ║"; \
@@ -2997,7 +2997,12 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	PROVISION_EXIT=$$?; \
 	if [ "$$PROVISION_EXIT" -ne 0 ]; then \
 		echo ""; \
-		echo "  ERROR: Provisioning failed (exit $$PROVISION_EXIT)."; \
+		echo "  ERROR: Provisioning failed (exit $$PROVISION_EXIT). Running teardown in case provisioning partially succeeded."; \
+		CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; \
+		TEARDOWN_EXIT=$$?; \
+		if [ "$$TEARDOWN_EXIT" -ne 0 ]; then \
+			echo "  ERROR: Teardown after failed provisioning also failed (exit $$TEARDOWN_EXIT)."; \
+		fi; \
 		exit $$PROVISION_EXIT; \
 	fi; \
 	echo ""; \
@@ -3014,6 +3019,10 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	TEARDOWN_EXIT=$$?; \
 	echo ""; \
 	if [ "$$TEST_EXIT" -ne 0 ]; then \
+		if [ "$$TEARDOWN_EXIT" -ne 0 ]; then \
+			echo "  WARNING: Teardown completed with errors (exit $$TEARDOWN_EXIT)."; \
+			echo "  Check cloud resources manually."; \
+		fi; \
 		echo "╔══════════════════════════════════════════════════════════════╗"; \
 		echo "║              CI Pipeline FAILED (integration tests)          ║"; \
 		echo "╚══════════════════════════════════════════════════════════════╝"; \
@@ -3022,6 +3031,7 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	if [ "$$TEARDOWN_EXIT" -ne 0 ]; then \
 		echo "  WARNING: Teardown completed with errors (exit $$TEARDOWN_EXIT)."; \
 		echo "  Check cloud resources manually."; \
+		exit $$TEARDOWN_EXIT; \
 	fi; \
 	echo "╔══════════════════════════════════════════════════════════════╗"; \
 	echo "║              CI Pipeline PASSED                              ║"; \
