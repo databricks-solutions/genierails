@@ -145,5 +145,6 @@ def test_direct_shell_entrypoints_refuse_hcl2_8_with_one_guard_line(tmp_path, sc
 def test_guarded_bootstrap_checks_hcl2_before_governance_mode_one_liner():
     makefile = (SHARED / "Makefile.shared").read_text()
     recipe = makefile.split("\n_guarded-bootstrap:\n", 1)[1].split("\n\n", 1)[0]
-    assert "assert_supported_hcl2" in recipe
-    assert recipe.index("assert_supported_hcl2") < recipe.index("_GOVERNANCE_MODE_OF")
+    # The guard runs as `make_helpers.py hcl2-guard` (scripts.hcl2_guard.assert_supported_hcl2).
+    assert "$(_MAKE_HELPERS) hcl2-guard" in recipe
+    assert recipe.index("$(_MAKE_HELPERS) hcl2-guard") < recipe.index("_GOVERNANCE_MODE_OF")

@@ -381,10 +381,9 @@ def _shared_copy(tmp_path: Path, mode: str, *, stub: bool) -> Path:
         (copy / entry.name).symlink_to(entry)
     shutil.copytree(SHARED / "scripts", copy / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
     guard = copy / "scripts" / "ci_guard.py"
-    real = tmp_path / "real_ci_guard.py"
-    if not real.exists():
-        shutil.copyfile(SHARED / "scripts" / "ci_guard.py", real)
-        (tmp_path / "state_layout.py").symlink_to(SHARED / "scripts" / "state_layout.py")
+    # The real guard runs from its own place in shared/scripts/: its sys.path bootstrap
+    # (`from scripts import _shared_path`) resolves shared/ from its own location.
+    real = SHARED / "scripts" / "ci_guard.py"
     prelude = PRELUDE.format(not_ci=STATUS_NOT_CI, allowed=ALLOWED)
     if stub:
         guard.write_text(STUB.format(mode=mode, missing=str(tmp_path / "no-such-ci_guard.py"), allowed=ALLOWED,
