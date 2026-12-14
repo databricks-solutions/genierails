@@ -140,6 +140,9 @@ except ImportError:  # run directly as scripts/run_integration_tests.py
     from scripts.auth_tfvars import copy_auth_tfvars, write_auth_tfvars
     from scripts.cloud_providers._ansi import _warn
 from scripts.warehouse_utils import select_warehouse  # noqa: E402
+from scripts.run_ownership import (  # noqa: E402
+    metastore_owned_by_run, owned_by_run, valid_run_suffix,
+)
 
 # Force line-buffered stdout so that print() and subprocess output appear
 # in the correct order when the test runner is invoked with piped stdout.
@@ -976,6 +979,63 @@ def _copy_auth(src_env: str, dest_env: str) -> None:
 
 _TEST_SUFFIX = os.environ.get("_TEST_SUFFIX", "")  # Set from env (parallel runner) or main() (sequential)
 
+# The metastore provision_test_env.py created for this run (main() reads it from
+# the provision state). Metastore-scoped cleanup (catalogs, FGAC policies, tag
+# assignments) runs only when the workspace is attached to exactly this
+# metastore; on any other (shared) metastore those objects are left alone.
+_PROVISIONED_METASTORE_ID = ""
+
+
+def _run_owns_metastore(w, what: str) -> bool:
+    """True when ``w``'s metastore is the one this run provisioned (else log a skip)."""
+    current = ""
+    if _PROVISIONED_METASTORE_ID:
+        try:
+            current = getattr(w.metastores.current(), "metastore_id", "") or ""
+        except Exception as exc:
+            print(f"  {_yellow('SKIP')} {what}: could not read the workspace metastore ({exc}); "
+                  f"nothing deleted.")
+            return False
+    if metastore_owned_by_run(current, _PROVISIONED_METASTORE_ID):
+        return True
+    print(f"  {_yellow('SKIP')} {what}: workspace metastore {current or '(unknown)'} is not the "
+          f"metastore this run provisioned ({_PROVISIONED_METASTORE_ID or 'none recorded'}); "
+          f"nothing deleted.")
+    return False
+
+
+def _ensure_run_suffix() -> str:
+    """Give this run an ID suffix when neither provisioning nor the parallel runner did.
+
+    Generated account names (groups, tag policies) are suffixed with it, and
+    cleanup deletes only names carrying it. Without one the names would be
+    unsuffixed and cleanup could not tell them from other teams' objects.
+    """
+    global _TEST_SUFFIX
+    if not valid_run_suffix(_TEST_SUFFIX):
+        if _TEST_SUFFIX:
+            print(f"  {_yellow('WARN')} ignoring invalid _TEST_SUFFIX={_TEST_SUFFIX!r} "
+                  f"(need 6+ lowercase hex)")
+        _TEST_SUFFIX = os.urandom(3).hex()
+    print(f"     Run ID suffix for account-level names: _{_TEST_SUFFIX}")
+    return _TEST_SUFFIX
+
+
+def _skip_without_run_suffix(what: str) -> bool:
+    """True (after logging) when there is no valid run suffix: delete nothing."""
+    if valid_run_suffix(_TEST_SUFFIX):
+        return False
+    print(f"  {_yellow('SKIP')} {what}: no valid run ID suffix (_TEST_SUFFIX={_TEST_SUFFIX!r}); "
+          f"cannot prove ownership, nothing deleted.")
+    return True
+
+
+def _log_skipped_not_owned(kind: str, names: list[str]) -> None:
+    if names:
+        shown = ", ".join(sorted(names)[:10]) + (" ..." if len(names) > 10 else "")
+        print(f"  Skipped {len(names)} {kind}(s) not owned by this run "
+              f"(no '_{_TEST_SUFFIX}' suffix): {shown}")
+
 
 def _suffix_account_names(tfvars_path: Path) -> int:
     """Append _TEST_SUFFIX to all group names and tag policy keys in the generated config.
@@ -1197,7 +1257,7 @@ def _cleanup_orphan_tag_policies_before_apply() -> None:
     Deleting all suffixed tag policies before apply ensures a clean slate.
     Terraform then creates them fresh with no duplicates.
     """
-    if not _TEST_SUFFIX:
+    if _skip_without_run_suffix("pre-apply tag policy cleanup"):
         return
     auth_file = ENVS_DIR / "dev" / "auth.auto.tfvars"
     if not auth_file.exists():
@@ -1218,7 +1278,7 @@ def _cleanup_orphan_tag_policies_before_apply() -> None:
         deleted = 0
         for tp in list(w.tag_policies.list_tag_policies()):
             key = getattr(tp, "tag_key", "") or ""
-            if key.endswith(f"_{_TEST_SUFFIX}"):
+            if owned_by_run(key, _TEST_SUFFIX):
                 try:
                     w.tag_policies.delete_tag_policy(tag_key=key)
                     deleted += 1
@@ -1394,10 +1454,10 @@ def _try_destroy_account() -> None:
     _clear_apply_fingerprints(ENVS_DIR / "account")
 
 
-import re as _re_mod
-# Tag policy keys that our LLM generates are always strictly lowercase snake_case.
-# Any key that doesn't match is from another user/demo and must not be touched.
-_OUR_TAG_KEY_RE = _re_mod.compile(r"^[a-z][a-z0-9_]*$")
+# Cleanup ownership: account-scoped names (tag policy keys, group names) are
+# deleted only when they carry this run's ID suffix (scripts/run_ownership.py).
+# The old broad patterns (any snake_case key, any Title_Case group) matched
+# other teams' objects in the shared account.
 
 
 def _force_delete_tag_policies(*envs: str) -> None:
@@ -1410,12 +1470,14 @@ def _force_delete_tag_policies(*envs: str) -> None:
     old policies that don't match — causing "Cannot import non-existent remote
     object" and "Resource already managed by Terraform" errors.
 
-    IMPORTANT: This is a SHARED account.  Many other SA demos have their own
-    tag policies here (e.g. "Med Tech", "pii_tmna_demo", "Jai_pii").  We only
-    delete policies whose keys match our strict snake_case pattern
-    (^[a-z][a-z0-9_]*$) — anything with spaces, uppercase letters, or
-    non-snake characters is skipped as belonging to another user.
+    IMPORTANT: This is a SHARED account.  Many other teams have their own
+    tag policies here, including plain snake_case keys (e.g. "pii_level").
+    We only delete keys ending with this run's ID suffix (``_<_TEST_SUFFIX>``,
+    added to every generated key by _suffix_account_names); every other key is
+    skipped and logged.  Without a valid run suffix nothing is deleted.
     """
+    if _skip_without_run_suffix("force_delete_tag_policies"):
+        return
     for env in envs:
         auth_file = ENVS_DIR / env / "auth.auto.tfvars"
         if not auth_file.exists():
@@ -1465,18 +1527,16 @@ def _force_delete_tag_policies(*envs: str) -> None:
                     break
 
             deleted = 0
-            skipped = 0
+            skipped: list[str] = []
             for tp in policies:
                 tp_id  = getattr(tp, "id",      None)
                 tp_key = getattr(tp, "tag_key", None)
                 if not tp_key:
                     continue
-                # Skip tag policies owned by other users/demos.
-                # Our LLM always generates strictly lowercase snake_case keys
-                # (e.g. pii_level, phi_level, aml_scope).  Keys with spaces,
-                # uppercase, or other characters belong to other accounts.
-                if not _OUR_TAG_KEY_RE.match(tp_key):
-                    skipped += 1
+                # Only this run's keys (suffixed with its run ID).  Anything
+                # else may belong to another team in the shared account.
+                if not owned_by_run(tp_key, _TEST_SUFFIX):
+                    skipped.append(tp_key)
                     continue
                 # delete_tag_policy() takes tag_key (not id) as its positional arg.
                 del_ok = False
@@ -1518,21 +1578,23 @@ def _force_delete_tag_policies(*envs: str) -> None:
 
             if not policies:
                 print("  No orphaned tag policies found.")
-            elif skipped > 0:
-                print(f"  Skipped {skipped} tag policy/ies owned by other users (non-snake_case keys).")
+            _log_skipped_not_owned("tag policy", skipped)
             break  # only need one env's auth for account-level resources
         except Exception as exc:
             print(f"  WARN: force_delete_tag_policies({env}) failed: {exc}")
 
 
 def _wait_for_tag_policy_deletion(*envs: str, max_wait: int = 180, poll_interval: int = 10) -> None:
-    """Poll until all our snake_case tag policies are confirmed deleted.
+    """Poll until this run's (suffixed) tag policies are confirmed deleted.
 
     Databricks tag policy deletions are eventually consistent — the API may
     still list a policy for several seconds after DELETE returns 200.  This
-    helper blocks until no snake_case policies remain, preventing the next
+    helper blocks until none of this run's policies remain, preventing the next
     scenario's Terraform apply from hitting 'Tag policy already exists'.
+    Other teams' policies are never waited on.
     """
+    if not valid_run_suffix(_TEST_SUFFIX):
+        return  # nothing was deleted, so there is nothing to wait for
     for env in envs:
         auth_file = ENVS_DIR / env / "auth.auto.tfvars"
         if not auth_file.exists():
@@ -1554,7 +1616,7 @@ def _wait_for_tag_policy_deletion(*envs: str, max_wait: int = 180, poll_interval
             w = _WC(host=host, client_id=client_id, client_secret=client_secret)
 
             def _list_our_policies():
-                """Return list of snake_case tag policy keys still visible."""
+                """Return this run's tag policy keys still visible."""
                 try:
                     policies = list(w.tag_policies.list_tag_policies())
                 except Exception:
@@ -1572,7 +1634,7 @@ def _wait_for_tag_policy_deletion(*envs: str, max_wait: int = 180, poll_interval
                         policies = [type("P", (), {"tag_key": p.get("tag_key")})()
                                     for p in data.get("tag_policies", [])]
                 return [getattr(p, "tag_key", "") for p in policies
-                        if _OUR_TAG_KEY_RE.match(getattr(p, "tag_key", "") or "")]
+                        if owned_by_run(getattr(p, "tag_key", "") or "", _TEST_SUFFIX)]
 
             elapsed = 0
             while elapsed < max_wait:
@@ -1592,7 +1654,8 @@ def _wait_for_tag_policy_deletion(*envs: str, max_wait: int = 180, poll_interval
             print(f"  WARN: _wait_for_tag_policy_deletion failed: {exc}")
 
 
-def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False) -> None:
+def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False,
+                                require_owned_metastore: bool = True) -> None:
     """Best-effort API-level deletion of all FGAC policies for all test catalogs.
 
     Databricks enforces a metastore-wide limit of 1000 ABAC policies total.
@@ -1605,6 +1668,12 @@ def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False) -> None:
     Pass all_catalogs=True (or --nuke-fgac CLI flag) to delete from EVERY
     catalog in the workspace — use this for a one-time reset when the metastore
     has accumulated thousands of orphaned policies from many partial test runs.
+
+    FGAC policies live in the metastore, and test catalog names (dev_fin, ...)
+    carry no run ID, so they are deleted only when the workspace is attached to
+    the metastore this run provisioned (_run_owns_metastore); on any other
+    metastore nothing is deleted.  Only the explicit operator flag --nuke-fgac
+    passes require_owned_metastore=False.
 
     Uses the REST API directly (not SDK) because policy_infos may not be
     available in all installed SDK versions.
@@ -1638,6 +1707,8 @@ def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False) -> None:
             if not host:
                 continue
             w = _WC(host=host, client_id=client_id, client_secret=client_secret)
+            if require_owned_metastore and not _run_owns_metastore(w, "force_delete_fgac_policies"):
+                break
             token = w.config.authenticate()  # {'Authorization': 'Bearer ...'}
             base  = host.rstrip("/")
 
@@ -1726,7 +1797,8 @@ def _force_delete_tag_assignments(*envs: str) -> None:
     were already deleted), orphaned tag assignments remain in Databricks.  The
     next scenario's apply then fails with "Tag assignment with tag key … already
     exists".  This function proactively removes all tag assignments on test
-    catalog schemas so each scenario starts clean.
+    catalog schemas so each scenario starts clean — only on the metastore this
+    run provisioned (_run_owns_metastore); elsewhere nothing is deleted.
     """
     import ssl as _ssl
     import urllib.request as _urq
@@ -1754,6 +1826,8 @@ def _force_delete_tag_assignments(*envs: str) -> None:
             if not host:
                 continue
             w = _WC(host=host, client_id=client_id, client_secret=client_secret)
+            if not _run_owns_metastore(w, "force_delete_tag_assignments"):
+                return
             token = w.config.authenticate()
             base  = host.rstrip("/")
 
@@ -1826,12 +1900,6 @@ def _force_delete_tag_assignments(*envs: str) -> None:
             print(f"  WARN: force_delete_tag_assignments({env}) failed: {exc}")
 
 
-# Group names generated by the LLM are Title_Case_With_Underscores
-# (e.g. Data_Analyst, Finance_Analyst, Clinical_Data_Steward).
-# Built-in groups use lowercase (admins, users, account users).
-# Other demos use mixed naming.  We only delete groups matching our pattern.
-_OUR_GROUP_NAME_RE = _re_mod.compile(r"^[A-Z][a-z]+(_[A-Z][a-z]+)*$")
-
 # Built-in / system groups that must never be deleted.
 _BUILTIN_GROUPS = frozenset({
     "admins", "users", "account users",
@@ -1847,10 +1915,16 @@ def _force_delete_groups(*envs: str) -> None:
     tries to CREATE the same group name, causing "Group with name X already
     exists" errors.
 
-    This helper lists account groups via the SCIM API and deletes any whose
-    display_name matches our LLM naming convention (``Title_Case_With_Underscores``).
-    Built-in groups (``admins``, ``users``, ``account users``) are always skipped.
+    This helper lists account groups via the SCIM API and deletes only those
+    whose display_name ends with this run's ID suffix (``_<_TEST_SUFFIX>``,
+    added to every generated group name by _suffix_account_names).  The account
+    is SHARED: a plain ``Finance_Analyst`` may be another team's group, so every
+    unsuffixed name is skipped and logged.  Built-in groups (``admins``,
+    ``users``, ``account users``) are always skipped.  Without a valid run
+    suffix nothing is deleted.
     """
+    if _skip_without_run_suffix("force_delete_groups"):
+        return
     # Find an auth file that has account credentials
     auth_file: Path | None = None
     for env in envs:
@@ -1887,20 +1961,21 @@ def _force_delete_groups(*envs: str) -> None:
 
         groups = list(a.groups.list())
         deleted = 0
-        skipped = 0
+        skipped: list[str] = []
         for g in groups:
             name = g.display_name or ""
             if name.lower() in _BUILTIN_GROUPS:
                 continue
-            if not _OUR_GROUP_NAME_RE.match(name):
-                skipped += 1
+            if not owned_by_run(name, _TEST_SUFFIX):
+                skipped.append(name)
                 continue
             try:
                 a.groups.delete(id=g.id)
                 deleted += 1
             except Exception as del_err:
                 print(f"  WARN: could not delete group {name!r} (id={g.id}): {del_err}")
-        print(f"  force_delete_groups: deleted {deleted}, skipped {skipped} non-matching")
+        print(f"  force_delete_groups: deleted {deleted}, skipped {len(skipped)} not owned by this run")
+        _log_skipped_not_owned("group", skipped)
     except Exception as exc:
         print(f"  WARN: force_delete_groups failed: {exc}")
 
@@ -1913,6 +1988,10 @@ def _drop_test_catalogs(*envs: str) -> None:
     and delete policies without dropping the catalogs.  Using DROP CATALOG
     via SQL (not SDK) ensures the catalog is fully purged — the SDK's
     catalogs.delete() may soft-delete, leaving the estimated counter intact.
+
+    Catalogs are matched by prefix and carry no run ID, so they are dropped only
+    on the metastore this run provisioned (_run_owns_metastore); on any other
+    metastore nothing is dropped.
     """
     test_prefixes = ("dev_", "prod_", "bu2_")
     for env in envs:
@@ -1931,6 +2010,8 @@ def _drop_test_catalogs(*envs: str) -> None:
             if not host:
                 continue
             w = _WC(host=host, client_id=client_id, client_secret=client_secret)
+            if not _run_owns_metastore(w, "drop_test_catalogs"):
+                return
 
             # Find a SQL warehouse for executing DROP CATALOG
             wh_id = ""
@@ -2135,8 +2216,9 @@ def _preamble_cleanup(*envs: str, fresh_env: bool = False) -> None:
         has_stale_state = any(_has_local_state(env) for env in (*envs, "account"))
         if not has_stale_state:
             print("  Parallel mode — fresh workspace, cleaning only own-suffix account resources.")
-            # Clean suffixed tag policies from previous runs via workspace API.
-            # Each scenario has its own workspace, so this is safe in parallel.
+            # Clean this run's suffixed tag policies (left by an earlier attempt)
+            # via the workspace API. Tag policies are account-scoped, so other
+            # runs' suffixes are never touched.
             for env in envs:
                 auth_file = ENVS_DIR / env / "auth.auto.tfvars"
                 if not auth_file.exists():
@@ -2144,8 +2226,6 @@ def _preamble_cleanup(*envs: str, fresh_env: bool = False) -> None:
                 if auth_file.exists():
                     try:
                         import hcl2 as _hcl2_pc
-                        import re as _re_pc
-                        _suffix_re = _re_pc.compile(r"^[a-z_]+_[a-f0-9]{4,}$")
                         with open(auth_file) as f:
                             _cfg = _hcl2_pc.load(f)
                         _s = lambda v: (v[0] if isinstance(v, list) else (v or "")).strip()
@@ -2158,7 +2238,8 @@ def _preamble_cleanup(*envs: str, fresh_env: bool = False) -> None:
                             _deleted = 0
                             for tp in list(_w.tag_policies.list_tag_policies()):
                                 key = getattr(tp, "tag_key", "") or ""
-                                if _suffix_re.match(key):
+                                # This run's suffix only — not any run's hex suffix.
+                                if owned_by_run(key, _TEST_SUFFIX):
                                     try:
                                         _w.tag_policies.delete_tag_policy(tag_key=key)
                                         _deleted += 1
@@ -6585,8 +6666,8 @@ def scenario_champion(
     dev_env, prod_env = "dev", "prod"
     dev_dir, prod_dir = ENVS_DIR / dev_env, ENVS_DIR / prod_env
     token = _TEST_SUFFIX or os.urandom(3).hex()
-    # Most- to least-privileged. Lowercase so _force_delete_groups (Title_Case
-    # LLM names) never touches another run's champion groups.
+    # Most- to least-privileged. Created and deleted by explicit name
+    # (created_groups); champion names are not suffix-swept by _force_delete_groups.
     tier_groups = [f"champion_full_{token}", f"champion_analyst_{token}"]
     groups_arg = ",".join(tier_groups)
     # Who may run the agent (its acl_groups, decision 4): both tiers.
@@ -7048,7 +7129,7 @@ def main() -> None:
     # An explicit CLI/env override is intentional operator input; otherwise a valid
     # provision_test_env.py state file is mandatory. Never fall back to <cloud>/envs.
     # ------------------------------------------------------------------
-    global ENVS_DIR, _TEST_SUFFIX
+    global ENVS_DIR, _TEST_SUFFIX, _PROVISIONED_METASTORE_ID
     fresh_env = False
     _cloud_root = CLOUD_ROOT
 
@@ -7118,6 +7199,11 @@ def main() -> None:
         if isinstance(_run_id, str) and _run_id:
             _TEST_SUFFIX = _run_id[:6]
         fresh_env = ENVS_DIR == _state_envs
+        # The metastore this run created: metastore-scoped cleanup (catalogs,
+        # FGAC policies, tag assignments) is limited to it, and only when the
+        # resolved envs are the provisioned ones.
+        if fresh_env:
+            _PROVISIONED_METASTORE_ID = str(_state.get("metastore_id") or "")
 
     if not ENVS_DIR.is_dir():
         print(f"ERROR: resolved integration-test envs directory not found: {ENVS_DIR}", file=sys.stderr)
@@ -7127,6 +7213,8 @@ def main() -> None:
         f"INTEGRATION ENV RESOLVED: envs_dir={ENVS_DIR} "
         f"state={_resolution_state} source={_resolution_source}"
     )
+
+    _ensure_run_suffix()
 
     _default_auth = ENVS_DIR / "dev" / "auth.auto.tfvars"
     # If the user passed the default auth path (from Makefile or CLI default),
@@ -7165,7 +7253,7 @@ def main() -> None:
     if args.nuke_fgac:
         _banner("NUKE: Clearing ALL FGAC policies from metastore", width=64)
         print("  WARNING: This deletes FGAC policies from every non-system catalog.")
-        _force_delete_fgac_policies("dev", all_catalogs=True)
+        _force_delete_fgac_policies("dev", all_catalogs=True, require_owned_metastore=False)
         print("  Done. Waiting 90s for quota counter to propagate...")
         time.sleep(90)
         print("  Metastore FGAC quota reset complete.")

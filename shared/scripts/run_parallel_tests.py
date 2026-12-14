@@ -22,11 +22,20 @@ Usage
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+
+if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* needs shared/
+    _SHARED_DIR = str(Path(__file__).resolve().parents[1])
+    if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
+        sys.path.insert(0, _SHARED_DIR)
+from scripts import _shared_path  # noqa: E402
+_shared_path.ensure()
+from scripts.run_ownership import owned_by_run, partition_owned, valid_run_suffix  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 MODULE_ROOT = SCRIPT_DIR.parent
@@ -183,11 +192,15 @@ def run_scenario(scenario, auth_file, state_file, run_id, cloud, suite_id, log_d
 
 
 def _cleanup_account_resources(auth_file, suffix, cloud):
-    """Delete account-level groups and tag policies matching this scenario's suffix."""
-    if not suffix:
+    """Delete account-level groups and tag policies carrying this scenario's run suffix.
+
+    The account is shared: anything without the ``_<suffix>`` ending is skipped
+    (and counted), and without a valid suffix nothing is deleted.
+    """
+    if not valid_run_suffix(suffix):
+        print(f"  SKIP account cleanup: no valid run ID suffix ({suffix!r}); nothing deleted.")
         return
     try:
-        import re as _re_cl
         import hcl2
 
         with open(auth_file) as f:
@@ -207,13 +220,16 @@ def _cleanup_account_resources(auth_file, suffix, cloud):
                          client_id=client_id, client_secret=client_secret)
 
         # Delete groups ending with our suffix
-        for g in list(a.groups.list()):
-            name = g.display_name or ""
-            if name.endswith(f"_{suffix}"):
+        groups = list(a.groups.list())
+        _, skipped_groups = partition_owned([g.display_name or "" for g in groups], suffix)
+        for g in groups:
+            if owned_by_run(g.display_name or "", suffix):
                 try:
                     a.groups.delete(id=g.id)
                 except Exception:
                     pass
+        if skipped_groups:
+            print(f"  Skipped {len(skipped_groups)} group(s) not owned by run _{suffix}")
 
         # Delete tag policies ending with our suffix
         # Tag policies are accessed via workspace client, but we need a workspace host.
@@ -223,17 +239,56 @@ def _cleanup_account_resources(auth_file, suffix, cloud):
             try:
                 from databricks.sdk import WorkspaceClient
                 w = WorkspaceClient(host=ws_host, client_id=client_id, client_secret=client_secret)
+                skipped_keys = 0
                 for tp in list(w.tag_policies.list_tag_policies()):
                     key = getattr(tp, "tag_key", "") or ""
-                    if key.endswith(f"_{suffix}"):
-                        try:
-                            w.tag_policies.delete_tag_policy(tag_key=key)
-                        except Exception:
-                            pass
+                    if not owned_by_run(key, suffix):
+                        skipped_keys += 1
+                        continue
+                    try:
+                        w.tag_policies.delete_tag_policy(tag_key=key)
+                    except Exception:
+                        pass
+                if skipped_keys:
+                    print(f"  Skipped {skipped_keys} tag policy/ies not owned by run _{suffix}")
             except Exception:
                 pass
     except Exception:
         pass  # best effort
+
+
+# Shape of a run-suffixed generated group name: Title_Case_<6 hex>.
+_LEFTOVER_GROUP_RE = re.compile(r"^[A-Z][a-z]+(_[A-Z][a-z]+)*_[a-f0-9]{6}$")
+
+
+def _report_leftover_groups(env_file, cloud):
+    """List groups that look like earlier runs' leftovers; delete none of them."""
+    try:
+        cfg = {}
+        with open(env_file) as f:
+            for line in f:
+                line = line.strip()
+                if "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    cfg[k.strip()] = v.strip()
+        account_host = ("https://accounts.azuredatabricks.net" if cloud == "azure"
+                        else "https://accounts.cloud.databricks.com")
+        from databricks.sdk import AccountClient
+        a = AccountClient(host=account_host, account_id=cfg.get("DATABRICKS_ACCOUNT_ID", ""),
+                          client_id=cfg.get("DATABRICKS_CLIENT_ID", ""),
+                          client_secret=cfg.get("DATABRICKS_CLIENT_SECRET", ""))
+        leftovers = sorted(g.display_name for g in a.groups.list()
+                           if _LEFTOVER_GROUP_RE.match(g.display_name or ""))
+        if leftovers:
+            shown = ", ".join(leftovers[:10]) + (" ..." if len(leftovers) > 10 else "")
+            print(f"  {_yellow('NOTE')} {len(leftovers)} run-suffixed group(s) not owned by this "
+                  f"suite were left in place: {shown}")
+        else:
+            print("  None found.")
+        return leftovers
+    except Exception as exc:
+        print(f"  {_yellow('WARN')} leftover check failed: {exc}")
+        return []
 
 
 def teardown_scenario(scenario, state_file, env_file, cloud, suffix=""):
@@ -298,48 +353,12 @@ def main():
     print(f"  Logs:         {log_dir}")
     print()
 
-    # ── Phase 0: Clean up orphan account resources from previous runs ────────
-    print("── Phase 0: Cleaning orphan account resources from previous runs")
-    try:
-        import re as _re_pre
-        import hcl2 as _hcl2_pre
-        with open(env_file) as f:
-            _cfg = {}
-            for line in f:
-                line = line.strip()
-                if "=" in line and not line.startswith("#"):
-                    k, v = line.split("=", 1)
-                    _cfg[k.strip()] = v.strip()
-
-        _account_id = _cfg.get("DATABRICKS_ACCOUNT_ID", "")
-        _client_id = _cfg.get("DATABRICKS_CLIENT_ID", "")
-        _client_secret = _cfg.get("DATABRICKS_CLIENT_SECRET", "")
-        _account_host = "https://accounts.azuredatabricks.net" if cloud == "azure" else "https://accounts.cloud.databricks.com"
-
-        from databricks.sdk import AccountClient
-        _a = AccountClient(host=_account_host, account_id=_account_id,
-                          client_id=_client_id, client_secret=_client_secret)
-
-        # Delete suffixed groups (pattern: Title_Case_hexsuffix)
-        _suffix_re = _re_pre.compile(r"^[A-Z][a-z]+(_[A-Z][a-z]+)*_[a-f0-9]{6}$")
-        _g_del = 0
-        for g in list(_a.groups.list()):
-            name = g.display_name or ""
-            if _suffix_re.match(name):
-                try:
-                    _a.groups.delete(id=g.id)
-                    _g_del += 1
-                except Exception:
-                    pass
-        if _g_del:
-            print(f"  Deleted {_g_del} orphan suffixed groups")
-
-        # Delete suffixed tag policies (need a workspace — provision one temporarily or skip)
-        # Tag policies are only accessible via workspace API; we can't clean them without a workspace.
-        # They'll be cleaned by each scenario's _preamble_cleanup or by the scenario retry.
-        print(f"  (Tag policies cleaned per-scenario during apply)")
-    except Exception as exc:
-        print(f"  {_yellow('WARN')} Cleanup failed: {exc}")
+    # ── Phase 0: Report (never delete) leftovers from previous runs ──────────
+    # No run has started yet, so nothing in the shared account is provably this
+    # suite's: a suffixed group may belong to a concurrent suite (another PR's
+    # CI) or to another team. Each scenario deletes only its own run suffix.
+    print("── Phase 0: Checking for leftover account groups from previous runs (report only)")
+    _report_leftover_groups(env_file, cloud)
     print()
 
     # Phase 1: Unit tests

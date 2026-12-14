@@ -136,6 +136,16 @@ current version is in [`shared/VERSION`](shared/VERSION).
 
 ### Fixed
 
+- **Integration-test cleanup no longer deletes other teams' account objects**:
+  the cleanup deleted every Title_Case account group, every snake_case tag
+  policy key, and catalogs, FGAC policies and tag assignments on any metastore.
+  In the shared test account that included other teams' groups and tag
+  policies. Cleanup now deletes only groups and tag policies whose names end
+  with this run's ID suffix, and runs metastore-scoped cleanup only on the
+  metastore the run provisioned. Everything else is skipped and logged. With no
+  run ID it deletes nothing. Runs that weren't provisioned now get a random run
+  ID, so their generated names are suffixed too.
+
 - **Terraform authenticates only from the env's `auth.auto.tfvars`**: the
   Databricks provider also read the shell's `DATABRICKS_*` and `ARM_*`
   variables and `~/.databrickscfg`, so a stray `DATABRICKS_TOKEN` or
