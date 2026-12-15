@@ -2665,7 +2665,10 @@ clean-all: _guard-not-databricks-compute ## Remove all env workspaces under envs
 	@rm -rf "$(CLOUD_ROOT)/envs"
 	@echo "Removed $(CLOUD_ROOT)/envs"
 
-override _ITEST_RUNNER   := CLOUD_PROVIDER=$(CLOUD) python3 "$(SHARED_ROOT)/scripts/run_integration_tests.py"
+# ENVS_DIR is normally exported for Make helpers, but its stock value must not
+# look like an explicit integration-runner override. The runner resolves the
+# provisioned state itself; callers can still pass --envs-dir deliberately.
+override _ITEST_RUNNER   := ENVS_DIR= CLOUD_ROOT="$(abspath $(CLOUD_ROOT))" CLOUD_PROVIDER=$(CLOUD) python3 "$(SHARED_ROOT)/scripts/run_integration_tests.py"
 _ITEST_AUTH     := $(ENV_DIR)/auth.auto.tfvars
 _ITEST_WH_FLAG  := $(if $(WAREHOUSE_ID),--warehouse-id $(WAREHOUSE_ID),)
 _ITEST_KD_FLAG  := $(if $(KEEP_DATA),--keep-data,)
@@ -2951,7 +2954,7 @@ test-ci-parallel: _guard-not-ci-apply _guard-account-admin-env ## Parallel CI: p
 	@# in batches of MAX_PARALLEL (default 5) to avoid API rate limiting.
 	@# Per-scenario logs saved to shared/scripts/logs/ for debugging.
 	@set -e; \
-	CLOUD_PROVIDER=$(CLOUD) python3 "$(SHARED_ROOT)/scripts/run_parallel_tests.py" \
+	ENVS_DIR= CLOUD_ROOT="$(abspath $(CLOUD_ROOT))" CLOUD_PROVIDER=$(CLOUD) python3 "$(SHARED_ROOT)/scripts/run_parallel_tests.py" \
 		--env-file "$(ACCOUNT_ADMIN_ENV)" \
 		$(if $(MAX_PARALLEL),--max-parallel $(MAX_PARALLEL),) \
 		$(if $(SCENARIOS),--scenarios $(SCENARIOS),) \

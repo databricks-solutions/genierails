@@ -66,6 +66,19 @@ python scripts/run_integration_tests.py          # slow — deploys real resourc
 python scripts/provision_test_env.py teardown    # wipe the environment when done
 ```
 
+The integration runner refuses to start unless it finds the provisioner's
+cloud-specific state file. It never falls back to the cloud wrapper's real
+`envs/` directory. For a deliberately managed test environment, override state
+resolution explicitly with `--envs-dir /path/to/test/envs` or `ENVS_DIR`; the
+directory must already exist. Make targets clear their automatic stock
+`ENVS_DIR` value before starting either integration runner; use `--envs-dir` if
+that directory is deliberately required. Passing `--auth-file` alone does not
+select an environment; valid provisioned state or `--envs-dir`/`ENVS_DIR` is
+still required. Before any scenario begins, the runner
+prints one `INTEGRATION ENV RESOLVED` line containing the resolved directory,
+state file, and resolution source. Verify that line before allowing a run to
+continue.
+
 ### Why provision a fresh environment?
 
 Databricks metastore-wide FGAC policy quotas use an **eventually consistent
