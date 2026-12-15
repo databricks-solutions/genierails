@@ -424,7 +424,7 @@ override _MAKE_UNSAFE_ERROR_FLAGS := $(strip $(filter --ignore-errors --keep-goi
 override _MAKE_EFFECTIVE_GOALS := $(or $(MAKECMDGOALS),help)
 override _MAKE_IGNORE_ERRORS_ALLOWED_GOALS := help check status next validate $(if $(filter 1,$(OFFLINE)),evidence)
 override _MAKE_IGNORE_ERRORS_REFUSED_GOALS := $(filter-out $(_MAKE_IGNORE_ERRORS_ALLOWED_GOALS),$(_MAKE_EFFECTIVE_GOALS))
-override _MAKE_INHERITED_READONLY_ERROR_FLAGS := $(if $(filter 0,$(MAKELEVEL)),,$(GENIERAILS_READONLY_ERROR_FLAGS))
+override _MAKE_INHERITED_READONLY_ERROR_FLAGS := $(if $(filter 0,$(MAKELEVEL)),,$(or $(GENIERAILS_READONLY_ERROR_FLAGS),1))
 override _MAKE_FORGED_READONLY_ERROR_FLAGS := $(if $(and $(filter 0,$(MAKELEVEL)),$(_MAKE_UNSAFE_ERROR_FLAGS),$(_MAKE_IGNORE_ERRORS_REFUSED_GOALS),$(strip $(GENIERAILS_READONLY_ERROR_FLAGS))),$(strip $(findstring command line,$(origin GENIERAILS_READONLY_ERROR_FLAGS)) $(filter environment,$(origin GENIERAILS_READONLY_ERROR_FLAGS))))
 ifneq ($(_MAKE_FORGED_READONLY_ERROR_FLAGS),)
 $(error GENIERAILS_READONLY_ERROR_FLAGS is internal and cannot be set on the command line or environment)
