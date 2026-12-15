@@ -25,9 +25,11 @@ def _clean_env():
                          "CLOUD_ROOT", "SHARED_ROOT", "SOURCE_ENV", "DEST_ENV")}
 
 
-def _make(cwd, makefile, *args):
+def _make(cwd, makefile, *args, extra_env=None):
+    env = _clean_env()
+    env.update(extra_env or {})
     return subprocess.run(["make", "--no-print-directory", "-f", str(makefile), *args], cwd=cwd, text=True,
-                          capture_output=True, timeout=120, env=_clean_env())
+                          capture_output=True, timeout=120, env=env)
 
 
 @pytest.fixture(params=["aws", "azure"])
@@ -95,3 +97,22 @@ def test_command_line_cloud_root_still_wins(wrapper, tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     assert (other / "envs/dev/env.auto.tfvars").is_file()
     assert not (cloud / "envs").exists()
+
+
+def test_make_e_does_not_inherit_cloud_roots_from_parent_make(wrapper, tmp_path):
+    cloud, elsewhere = wrapper
+    inherited = tmp_path / "inherited_root"
+    inherited.mkdir()
+
+    result = _make(
+        elsewhere,
+        cloud / "Makefile",
+        "-e",
+        "setup",
+        "ENV=dev",
+        extra_env={"CLOUD_ROOT": str(inherited), "SHARED_ROOT": str(SHARED)},
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (cloud / "envs/dev/env.auto.tfvars").is_file()
+    assert not (inherited / "envs").exists()
