@@ -127,6 +127,16 @@ def test_retired_flag_in_apply_flags_warns_once_without_a_file_setting(tmp_path,
     assert "env.auto.tfvars" not in _retired_flag_warnings(result)[0]
 
 
+def test_empty_inherited_internal_apply_flags_does_not_hide_current_apply_flags(tmp_path):
+    result = _guard_workspace_config(
+        tmp_path,
+        'sql_warehouse_id = ""\n',
+        "APPLY_FLAGS=-var=business_access_enabled=false",
+        environ={"GENIERAILS_APPLY_FLAGS": ""},
+    )
+    _assert_one_warning(result, "APPLY_FLAGS")
+
+
 @pytest.mark.parametrize("nested", [False, True])
 def test_file_and_apply_flags_together_still_warn_exactly_once(tmp_path, nested):
     result = _guard_workspace_config(

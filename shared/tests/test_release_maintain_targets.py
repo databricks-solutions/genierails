@@ -582,6 +582,27 @@ def _run_with_flags(tmp_path, target, env_name, apply_flags, env_file='sql_wareh
     return _calls(log), warnings
 
 
+def test_empty_inherited_internal_apply_flags_does_not_hide_caller_flags_before_nested_apply(tmp_path):
+    env_dir = tmp_path / "prod"
+    (env_dir / "generated").mkdir(parents=True)
+    (env_dir / "env.auto.tfvars").write_text(_legacy('sql_warehouse_id = ""\n'))
+    stub, _log, audit = _guarding_stub(tmp_path)
+    env = _env(audit)
+    env["GENIERAILS_APPLY_FLAGS"] = ""
+    result = subprocess.run(
+        [
+            "make", "release", "ENV=prod", f"ENV_DIR={env_dir}", f"MAKE={stub}",
+            "APPLY_FLAGS=-var=business_access_enabled=false",
+        ],
+        cwd=CLOUD_ROOT, text=True, capture_output=True, env=env,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    warnings = [line for line in (result.stdout + result.stderr).splitlines()
+                if line.startswith("WARNING: business_access_enabled")]
+    assert len(warnings) == 1, warnings
+    assert "(APPLY_FLAGS)" in warnings[0]
+
+
 @pytest.mark.parametrize("flags", ["-var=business_access_enabled=false", "-var business_access_enabled=false",
                                    "-var=business_access_enabled=true"])
 @pytest.mark.parametrize("target, env_name, nested", [

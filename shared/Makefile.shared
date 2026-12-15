@@ -476,11 +476,13 @@ migrate-state-dir: _guard-not-ci-apply ## Move local state and records to GENIER
 # business_access_enabled is deprecated and ignored (business access is granted
 # whenever the coverage check passes). One warning line per run, whether it
 # is set in env.auto.tfvars, in APPLY_FLAGS (-var), or as TF_VAR_; never fails.
-# The guard reads the caller's original APPLY_FLAGS: the outermost make sets
-# GENIERAILS_APPLY_FLAGS once and nested makes inherit it from the environment,
-# so release, rehearse and maintain clearing APPLY_FLAGS for their nested
-# apply (which still gets empty flags) doesn't hide the setting.
-GENIERAILS_APPLY_FLAGS ?= $(APPLY_FLAGS)
+# The guard reads the caller's original APPLY_FLAGS: the outermost make exports
+# GENIERAILS_APPLY_FLAGS and nested makes inherit it from the environment, so
+# release, rehearse and maintain clearing APPLY_FLAGS for their nested apply
+# (which still gets empty flags) doesn't hide the setting. A parent make running
+# tests may also export this variable as empty before pytest starts spawning
+# fresh make commands; in that case recompute it from the current APPLY_FLAGS.
+override GENIERAILS_APPLY_FLAGS := $(if $(strip $(GENIERAILS_APPLY_FLAGS)),$(GENIERAILS_APPLY_FLAGS),$(APPLY_FLAGS))
 export GENIERAILS_APPLY_FLAGS
 _guard-workspace-config:
 	@$(_COVERAGE_GATE) warn-retired-flag --env-file "$(ENV_DIR)/env.auto.tfvars" --label "$(_SETUP_ENV_REL)/env.auto.tfvars" || true
