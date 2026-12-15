@@ -257,21 +257,168 @@ def test_metastore_cleanup_runs_on_this_runs_metastore(account, monkeypatch):
     assert "warehouses.list" in _Workspace.instances[0].calls
 
 
-# ── run ID assignment ────────────────────────────────────────────────────────
+# ── run ID assignment (item 1) ───────────────────────────────────────────────
 
-@pytest.mark.parametrize("given", ["", "nosuffix"])
-def test_unsuffixed_runs_get_a_run_id(monkeypatch, given):
-    monkeypatch.setattr(rit, "_TEST_SUFFIX", given)
-    monkeypatch.setenv("_TEST_SUFFIX", given)
+@pytest.mark.parametrize("run_id", ["", None, 123, "abc", "nosuffix", "ABCDEF123", "a1b2c"])
+def test_invalid_state_run_id_aborts_instead_of_substituting(monkeypatch, capsys, run_id):
+    monkeypatch.setattr(rit, "_TEST_SUFFIX", "")
+    state = {"test_envs_dir": "/x"} if run_id is None else {"test_envs_dir": "/x", "run_id": run_id}
 
-    suffix = rit._ensure_run_suffix()
+    with pytest.raises(SystemExit) as exc:
+        rit._resolve_run_suffix(state)
+
+    assert exc.value.code == 2 and rit._TEST_SUFFIX == ""
+    assert "invalid run_id" in capsys.readouterr().err
+
+
+def test_state_run_id_is_used_verbatim(monkeypatch):
+    monkeypatch.setattr(rit, "_TEST_SUFFIX", "")
+    assert rit._resolve_run_suffix({"run_id": "a1b2c3d4e5"}) == "a1b2c3"
+
+
+def test_invalid_supplied_suffix_without_state_aborts(monkeypatch):
+    monkeypatch.setattr(rit, "_TEST_SUFFIX", "nosuffix")  # e.g. from the parallel runner
+    with pytest.raises(SystemExit) as exc:
+        rit._resolve_run_suffix(None)
+    assert exc.value.code == 2 and rit._TEST_SUFFIX == "nosuffix"
+
+
+def test_supplied_suffix_without_state_is_kept(monkeypatch):
+    monkeypatch.setattr(rit, "_TEST_SUFFIX", SUFFIX)
+    assert rit._resolve_run_suffix(None) == SUFFIX
+
+
+def test_no_state_and_no_id_generates_and_logs(monkeypatch, capsys):
+    monkeypatch.setattr(rit, "_TEST_SUFFIX", "")
+
+    suffix = rit._resolve_run_suffix(None)
 
     assert valid_run_suffix(suffix) and rit._TEST_SUFFIX == suffix
+    assert f"generated run ID suffix _{suffix}" in capsys.readouterr().out
 
 
-def test_provisioned_run_id_is_kept(monkeypatch):
-    monkeypatch.setattr(rit, "_TEST_SUFFIX", SUFFIX)
-    assert rit._ensure_run_suffix() == SUFFIX
+# ── setup_test_data teardown (item 2) ────────────────────────────────────────
+
+def _spy_setup_data(monkeypatch):
+    calls = []
+    monkeypatch.setattr(rit, "_setup_data", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(rit, "_step", lambda *_: None)
+    return calls
+
+
+def test_teardown_data_without_recorded_metastore_never_authenticates(account, monkeypatch, capsys):
+    calls = _spy_setup_data(monkeypatch)
+
+    rit._teardown_data("--teardown", "--teardown-prod", auth_file=account / "dev" / "auth.auto.tfvars")
+
+    assert calls == [] and _Workspace.instances == []  # no client, no auth, no subprocess
+    assert "nothing deleted" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("current", ["ms-shared", "", None])
+def test_teardown_data_on_unowned_or_unknown_metastore_never_starts(account, monkeypatch, current):
+    calls = _spy_setup_data(monkeypatch)
+    monkeypatch.setattr(rit, "_PROVISIONED_METASTORE_ID", "ms-this-run")
+    _Workspace.metastore_id = current
+
+    rit._teardown_data("--teardown", auth_file=account / "dev" / "auth.auto.tfvars")
+
+    assert calls == [] and _Workspace.instances[0].calls == []
+
+
+def test_teardown_data_runs_on_this_runs_metastore(account, monkeypatch):
+    calls = _spy_setup_data(monkeypatch)
+    monkeypatch.setattr(rit, "_PROVISIONED_METASTORE_ID", "ms-this-run")
+    _Workspace.metastore_id = "ms-this-run"
+
+    rit._teardown_data("--teardown", auth_file=account / "dev" / "auth.auto.tfvars")
+
+    assert len(calls) == 1 and "--teardown" in calls[0]
+
+
+# ── bank-demo catalog drops (item 3) ─────────────────────────────────────────
+
+def _spy_sql(monkeypatch):
+    sql = []
+    monkeypatch.setattr(rit, "_sdk_run_sql", lambda _auth, stmt, **_k: sql.append(stmt))
+    return sql
+
+
+@pytest.mark.parametrize("provisioned, current", [("", "ms-shared"), ("ms-this-run", "ms-shared"),
+                                                  ("ms-this-run", None), ("ms-this-run", "")])
+def test_drop_owned_catalogs_skips_unowned_metastore(account, monkeypatch, provisioned, current):
+    sql = _spy_sql(monkeypatch)
+    monkeypatch.setattr(rit, "_PROVISIONED_METASTORE_ID", provisioned)
+    _Workspace.metastore_id = current
+
+    rit._drop_owned_catalogs(account / "dev" / "auth.auto.tfvars", ["dev_bank", "prod_bank"])
+
+    assert sql == []
+    if not provisioned:
+        assert _Workspace.instances == []  # refused before building a client
+
+
+def test_drop_owned_catalogs_drops_on_this_runs_metastore(account, monkeypatch):
+    sql = _spy_sql(monkeypatch)
+    monkeypatch.setattr(rit, "_PROVISIONED_METASTORE_ID", "ms-this-run")
+    _Workspace.metastore_id = "ms-this-run"
+
+    rit._drop_owned_catalogs(account / "dev" / "auth.auto.tfvars", ["dev_bank", "prod_bank"])
+
+    assert sql == ["DROP CATALOG IF EXISTS dev_bank CASCADE", "DROP CATALOG IF EXISTS prod_bank CASCADE"]
+
+
+@pytest.mark.parametrize("scenario", ["scenario_aus_bank_demo", "scenario_india_bank_demo",
+                                      "scenario_asean_bank_demo"])
+def test_bank_scenarios_drop_catalogs_only_through_the_gated_helper(scenario):
+    import inspect
+
+    source = inspect.getsource(getattr(rit, scenario))
+    assert "_drop_owned_catalogs(" in source and "DROP CATALOG" not in source
+
+
+def test_no_ungated_drop_catalog_left_in_the_runner():
+    import inspect
+
+    source = inspect.getsource(rit)
+    owners = [n for n in ("_drop_owned_catalogs", "_drop_test_catalogs")
+              if "DROP CATALOG IF EXISTS" in inspect.getsource(getattr(rit, n))]
+    assert owners == ["_drop_owned_catalogs", "_drop_test_catalogs"]
+    assert source.count("DROP CATALOG IF EXISTS") == 2
+
+
+# ── --nuke-fgac (item 4) ─────────────────────────────────────────────────────
+
+def test_fgac_cleanup_has_no_ownership_bypass():
+    import inspect
+
+    assert list(inspect.signature(rit._force_delete_fgac_policies).parameters) == ["envs", "all_catalogs"]
+
+
+@pytest.mark.parametrize("provisioned, current", [("", "ms-shared"), ("ms-this-run", "ms-shared"),
+                                                  ("ms-this-run", None)])
+def test_nuke_scope_fgac_refuses_unowned_metastore_before_auth(account, monkeypatch, provisioned, current):
+    monkeypatch.setattr(rit, "_PROVISIONED_METASTORE_ID", provisioned)
+    _Workspace.metastore_id = current
+
+    assert rit._force_delete_fgac_policies("dev", all_catalogs=True) is False
+    assert _Workspace.instances[0].calls == []  # no config.authenticate, no catalog listing
+
+
+def test_nuke_fgac_without_provisioned_metastore_exits_before_any_client(tmp_path, monkeypatch, capsys):
+    envs = tmp_path / "provisioned-envs"
+    (envs / "dev").mkdir(parents=True)
+    (envs / "dev" / "auth.auto.tfvars").write_text("# test auth\n")
+    monkeypatch.setattr(rit, "_PROVISIONED_METASTORE_ID", "")
+    monkeypatch.setitem(rit.SCENARIOS, "quickstart", ("test", lambda *a, **k: pytest.fail("scenario ran")))
+
+    with pytest.raises(SystemExit) as exc:  # WorkspaceClient / FGAC cleanup are tripwires here
+        _run_main(monkeypatch, tmp_path, capsys, args=["--scenario", "quickstart", "--nuke-fgac"],
+                  state={"test_envs_dir": str(envs), "run_id": "abcdef123"},
+                  allow_warehouse_resolution=True)
+
+    assert exc.value.code == 2
+    assert "--nuke-fgac runs only on the metastore this run provisioned" in capsys.readouterr().err
 
 
 # ── parallel-runner teardown ─────────────────────────────────────────────────
@@ -348,3 +495,21 @@ def test_explicit_override_without_state_gets_a_fresh_run_id(tmp_path, monkeypat
 
     [(suffix, metastore, fresh)] = seen
     assert valid_run_suffix(suffix) and metastore == "" and fresh is False
+
+
+@pytest.mark.parametrize("run_id", [_NO_STATE, "", "xyz", "ABCDEF123", 42])
+def test_main_aborts_on_invalid_state_run_id_before_anything_runs(tmp_path, monkeypatch, capsys, run_id):
+    envs = tmp_path / "provisioned-envs"
+    (envs / "dev").mkdir(parents=True)
+    (envs / "dev" / "auth.auto.tfvars").write_text("# test auth\n")
+    state = {"test_envs_dir": str(envs)}
+    if run_id is not _NO_STATE:
+        state["run_id"] = run_id
+    monkeypatch.setitem(rit.SCENARIOS, "quickstart", ("test", lambda *a, **k: pytest.fail("scenario ran")))
+
+    # Warehouse resolution, SDK clients and every cleanup helper are tripwires.
+    with pytest.raises(SystemExit) as exc:
+        _run_main(monkeypatch, tmp_path, capsys, args=["--scenario", "quickstart"], state=state)
+
+    assert exc.value.code == 2
+    assert "invalid run_id" in capsys.readouterr().err

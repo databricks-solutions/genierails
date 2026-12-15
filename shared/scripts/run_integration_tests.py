@@ -1004,20 +1004,75 @@ def _run_owns_metastore(w, what: str) -> bool:
     return False
 
 
-def _ensure_run_suffix() -> str:
-    """Give this run an ID suffix when neither provisioning nor the parallel runner did.
+def _run_owns_metastore_at(auth_file: Path, what: str) -> bool:
+    """_run_owns_metastore for the workspace in ``auth_file``.
 
-    Generated account names (groups, tag policies) are suffixed with it, and
-    cleanup deletes only names carrying it. Without one the names would be
-    unsuffixed and cleanup could not tell them from other teams' objects.
+    With no provisioned metastore recorded it refuses without building a
+    client or authenticating.
+    """
+    if not _PROVISIONED_METASTORE_ID:
+        print(f"  {_yellow('SKIP')} {what}: no metastore provisioned by this run is recorded; "
+              f"nothing deleted.")
+        return False
+    try:
+        from databricks.sdk import WorkspaceClient as _WC
+
+        def _s(v): return (v[0] if isinstance(v, list) else (v or "")).strip()
+
+        auth = _read_auth(auth_file)
+        w = _WC(host=_s(auth.get("databricks_workspace_host", "")),
+                client_id=_s(auth.get("databricks_client_id", "")),
+                client_secret=_s(auth.get("databricks_client_secret", "")))
+    except Exception as exc:
+        print(f"  {_yellow('SKIP')} {what}: could not open the workspace ({exc}); nothing deleted.")
+        return False
+    return _run_owns_metastore(w, what)
+
+
+def _drop_owned_catalogs(auth_file: Path, catalogs: list[str], warehouse_id: str = "") -> None:
+    """DROP CATALOG … CASCADE for ``catalogs``, only on the metastore this run provisioned."""
+    if not _run_owns_metastore_at(auth_file, f"drop catalogs {', '.join(catalogs)}"):
+        return
+    for cat in catalogs:
+        try:
+            _sdk_run_sql(auth_file, f"DROP CATALOG IF EXISTS {cat} CASCADE",
+                         warehouse_id=warehouse_id)
+        except Exception as exc:
+            print(f"  {_yellow('WARN')} Could not drop {cat}: {exc}")
+
+
+def _resolve_run_suffix(state: dict | None) -> str:
+    """Set this run's ID suffix, or exit 2 when a supplied run ID is unusable.
+
+    Generated account names (groups, tag policies) carry the suffix, and cleanup
+    deletes only names carrying it. A run ID supplied by the test-env state (or
+    the parallel runner's _TEST_SUFFIX) is never replaced: teardown of what was
+    provisioned depends on it, so an invalid one aborts before any scenario.
+    Only a run with no state and no supplied ID (an explicit --envs-dir run)
+    gets a fresh random ID, and says so.
     """
     global _TEST_SUFFIX
-    if not valid_run_suffix(_TEST_SUFFIX):
-        if _TEST_SUFFIX:
-            print(f"  {_yellow('WARN')} ignoring invalid _TEST_SUFFIX={_TEST_SUFFIX!r} "
-                  f"(need 6+ lowercase hex)")
-        _TEST_SUFFIX = os.urandom(3).hex()
-    print(f"     Run ID suffix for account-level names: _{_TEST_SUFFIX}")
+    if state is not None:
+        run_id = state.get("run_id")
+        suffix = run_id[:6] if isinstance(run_id, str) else ""
+        if not valid_run_suffix(suffix):
+            print(f"ERROR: integration-test state {PROVISION_STATE_FILE} has an invalid run_id "
+                  f"{run_id!r}: need a lowercase hex ID of at least 6 characters.", file=sys.stderr)
+            print("  Refusing to run: cleanup could not tell this run's resources from others'.",
+                  file=sys.stderr)
+            sys.exit(2)
+        _TEST_SUFFIX, source = suffix, "test-env state"
+    elif _TEST_SUFFIX:
+        if not valid_run_suffix(_TEST_SUFFIX):
+            print(f"ERROR: invalid _TEST_SUFFIX={_TEST_SUFFIX!r}: need a lowercase hex ID of at "
+                  f"least 6 characters.", file=sys.stderr)
+            sys.exit(2)
+        source = "_TEST_SUFFIX"
+    else:
+        _TEST_SUFFIX, source = os.urandom(3).hex(), "generated: no test-env state"
+        print(f"  {_yellow('NOTE')} no test-env state supplies a run ID; generated run ID "
+              f"suffix _{_TEST_SUFFIX} for this run's account-level names.")
+    print(f"     Run ID suffix for account-level names: _{_TEST_SUFFIX} ({source})")
     return _TEST_SUFFIX
 
 
@@ -1654,8 +1709,7 @@ def _wait_for_tag_policy_deletion(*envs: str, max_wait: int = 180, poll_interval
             print(f"  WARN: _wait_for_tag_policy_deletion failed: {exc}")
 
 
-def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False,
-                                require_owned_metastore: bool = True) -> None:
+def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False) -> bool:
     """Best-effort API-level deletion of all FGAC policies for all test catalogs.
 
     Databricks enforces a metastore-wide limit of 1000 ABAC policies total.
@@ -1672,8 +1726,8 @@ def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False,
     FGAC policies live in the metastore, and test catalog names (dev_fin, ...)
     carry no run ID, so they are deleted only when the workspace is attached to
     the metastore this run provisioned (_run_owns_metastore); on any other
-    metastore nothing is deleted.  Only the explicit operator flag --nuke-fgac
-    passes require_owned_metastore=False.
+    metastore nothing is deleted.  There is no bypass, --nuke-fgac included.
+    Returns True when ownership was confirmed and deletion attempted.
 
     Uses the REST API directly (not SDK) because policy_infos may not be
     available in all installed SDK versions.
@@ -1691,6 +1745,7 @@ def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False,
     # Catalogs that should never be touched even in all_catalogs mode
     _SYSTEM_CATS = {"hive_metastore", "main", "system", "samples", "__databricks_internal"}
 
+    attempted = False
     for env in envs:
         auth_file = ENVS_DIR / env / "auth.auto.tfvars"
         if not auth_file.exists():
@@ -1707,8 +1762,9 @@ def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False,
             if not host:
                 continue
             w = _WC(host=host, client_id=client_id, client_secret=client_secret)
-            if require_owned_metastore and not _run_owns_metastore(w, "force_delete_fgac_policies"):
-                break
+            if not _run_owns_metastore(w, "force_delete_fgac_policies"):
+                return False
+            attempted = True
             token = w.config.authenticate()  # {'Authorization': 'Bearer ...'}
             base  = host.rstrip("/")
 
@@ -1788,6 +1844,7 @@ def _force_delete_fgac_policies(*envs: str, all_catalogs: bool = False,
         except Exception as exc:
             print(f"  WARN: force_delete_fgac_policies({env}) failed: {exc}")
         break  # only need one env's auth to clean all catalogs
+    return attempted
 
 
 def _force_delete_tag_assignments(*envs: str) -> None:
@@ -2333,8 +2390,14 @@ def _preamble_cleanup(*envs: str, fresh_env: bool = False) -> None:
 
 
 def _teardown_data(*flags: str, auth_file: Path, warehouse_id: str = "") -> None:
-    """Drop test catalogs (best-effort)."""
+    """Drop test catalogs (best-effort), only on the metastore this run provisioned.
+
+    setup_test_data.py --teardown* drops the test catalogs by name; on a
+    metastore this run did not create they may not be ours, so it never starts.
+    """
     _step("Tearing down test data")
+    if not _run_owns_metastore_at(auth_file, f"teardown data ({' '.join(flags)})"):
+        return
     try:
         _setup_data(auth_file, *flags, warehouse_id=warehouse_id)
     except Exception as e:
@@ -5767,12 +5830,7 @@ genie_spaces = [
     # ── Teardown ─────────────────────────────────────────────────────────────
     if not keep_data:
         # Drop bank catalogs
-        for cat in [DEV_BANK_CAT, PROD_BANK_CAT]:
-            try:
-                _sdk_run_sql(auth_file, f"DROP CATALOG IF EXISTS {cat} CASCADE",
-                             warehouse_id=resolved_wh)
-            except Exception as exc:
-                print(f"  {_yellow('WARN')} Could not drop {cat}: {exc}")
+        _drop_owned_catalogs(auth_file, [DEV_BANK_CAT, PROD_BANK_CAT], resolved_wh)
         _try_destroy(prod_env)
         _try_destroy(env)
         _try_destroy_account()
@@ -6054,12 +6112,7 @@ genie_spaces = [
 
     # ── Teardown ─────────────────────────────────────────────────────────────
     if not keep_data:
-        for cat in [DEV_LAKSHMI_CAT, PROD_LAKSHMI_CAT]:
-            try:
-                _sdk_run_sql(auth_file, f"DROP CATALOG IF EXISTS {cat} CASCADE",
-                             warehouse_id=resolved_wh)
-            except Exception as exc:
-                print(f"  {_yellow('WARN')} Could not drop {cat}: {exc}")
+        _drop_owned_catalogs(auth_file, [DEV_LAKSHMI_CAT, PROD_LAKSHMI_CAT], resolved_wh)
         _try_destroy(prod_env)
         _try_destroy(env)
         _try_destroy_account()
@@ -6330,12 +6383,7 @@ genie_spaces = [
 
     # ── Teardown ─────────────────────────────────────────────────────────────
     if not keep_data:
-        for cat in [DEV_ASEAN_CAT, PROD_ASEAN_CAT]:
-            try:
-                _sdk_run_sql(auth_file, f"DROP CATALOG IF EXISTS {cat} CASCADE",
-                             warehouse_id=resolved_wh)
-            except Exception as exc:
-                print(f"  {_yellow('WARN')} Could not drop {cat}: {exc}")
+        _drop_owned_catalogs(auth_file, [DEV_ASEAN_CAT, PROD_ASEAN_CAT], resolved_wh)
         _try_destroy(prod_env)
         _try_destroy(env)
         _try_destroy_account()
@@ -7097,8 +7145,8 @@ def main() -> None:
         action="store_true",
         help=(
             "One-time emergency cleanup: delete FGAC policies from ALL catalogs in the "
-            "metastore before running scenarios.  Use when the metastore-wide ABAC policy "
-            "count has accumulated past 1000 from many failed/partial test runs."
+            "metastore before running scenarios.  Runs only on the metastore this run "
+            "provisioned (exits 2 otherwise); it never touches a shared metastore."
         ),
     )
     parser.add_argument(
@@ -7195,9 +7243,7 @@ def main() -> None:
     # Valid state still supplies per-run isolation metadata when an explicit
     # override wins. It is fresh only when both paths identify the same envs.
     if _state_envs:
-        _run_id = _state.get("run_id", "")
-        if isinstance(_run_id, str) and _run_id:
-            _TEST_SUFFIX = _run_id[:6]
+        _resolve_run_suffix(_state)  # exits 2 on an invalid state run_id
         fresh_env = ENVS_DIR == _state_envs
         # The metastore this run created: metastore-scoped cleanup (catalogs,
         # FGAC policies, tag assignments) is limited to it, and only when the
@@ -7214,7 +7260,8 @@ def main() -> None:
         f"state={_resolution_state} source={_resolution_source}"
     )
 
-    _ensure_run_suffix()
+    if not _state_envs:
+        _resolve_run_suffix(None)
 
     _default_auth = ENVS_DIR / "dev" / "auth.auto.tfvars"
     # If the user passed the default auth path (from Makefile or CLI default),
@@ -7250,10 +7297,20 @@ def main() -> None:
 
     # Optional one-time nuclear cleanup of ALL FGAC policies across all catalogs.
     # This clears accumulated orphaned policies from many prior partial test runs.
+    # Only on the metastore this run provisioned (exact, non-empty match): on a
+    # shared metastore every catalog may be someone else's. A cross-metastore
+    # reset is an admin operation and does not belong in this runner.
     if args.nuke_fgac:
         _banner("NUKE: Clearing ALL FGAC policies from metastore", width=64)
-        print("  WARNING: This deletes FGAC policies from every non-system catalog.")
-        _force_delete_fgac_policies("dev", all_catalogs=True, require_owned_metastore=False)
+        if not _PROVISIONED_METASTORE_ID:
+            print("ERROR: --nuke-fgac runs only on the metastore this run provisioned, and the "
+                  "test-env state records none.", file=sys.stderr)
+            sys.exit(2)
+        print("  WARNING: This deletes FGAC policies from every non-system catalog of this run's metastore.")
+        if not _force_delete_fgac_policies("dev", all_catalogs=True):
+            print("ERROR: --nuke-fgac refused: the workspace metastore is not the one this run "
+                  "provisioned.", file=sys.stderr)
+            sys.exit(2)
         print("  Done. Waiting 90s for quota counter to propagate...")
         time.sleep(90)
         print("  Metastore FGAC quota reset complete.")
