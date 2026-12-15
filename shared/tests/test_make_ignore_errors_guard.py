@@ -324,3 +324,17 @@ def test_internal_readonly_error_flag_cannot_be_forged_at_top_level(make_bin, tm
     output = result.stdout + result.stderr
     assert result.returncode != 0, output
     assert "GENIERAILS_READONLY_ERROR_FLAGS is internal" in output
+
+
+@pytest.mark.parametrize("make_bin", MAKE_BINARIES)
+@pytest.mark.parametrize(("args", "env"), [
+    pytest.param(("GENIERAILS_READONLY_ERROR_FLAGS=",), {}, id="command-line-empty"),
+    pytest.param((), {"GENIERAILS_READONLY_ERROR_FLAGS": ""}, id="environment-empty"),
+])
+def test_empty_internal_readonly_error_flag_gets_the_normal_error_mode_refusal(make_bin, tmp_path, args, env):
+    repo = _bare(tmp_path)
+    result = _make(make_bin, repo, tmp_path, "-i", "apply", "ENV=dev", *args, env=env)
+    output = result.stdout + result.stderr
+    assert result.returncode != 0, output
+    assert REFUSAL in output
+    assert "GENIERAILS_READONLY_ERROR_FLAGS is internal" not in output
