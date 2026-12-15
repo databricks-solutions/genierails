@@ -2978,7 +2978,7 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	@#
 	@# Example (GitHub Actions):
 	@#   - run: make test-ci ACCOUNT_ADMIN_ENV=$${{ secrets.ADMIN_ENV_FILE }}
-	@set +e; \
+	@set -e; \
 	echo ""; \
 	echo "╔══════════════════════════════════════════════════════════════╗"; \
 	echo "║              CI Pipeline: provision → test → teardown        ║"; \
@@ -3001,20 +3001,30 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 		echo "  Received SIG$$_sig — running teardown before exit."; \
 		if [ "$$TEARDOWN_STARTED" -eq 0 ]; then \
 			TEARDOWN_STARTED=1; \
-			CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; \
+			if CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; then \
+				:; \
+			else \
+				echo "  ERROR: Teardown after SIG$$_sig failed."; \
+			fi; \
 		fi; \
 		exit "$$_code"; \
 	}; \
 	trap '_cleanup_on_signal INT 130' INT; \
 	trap '_cleanup_on_signal TERM 143' TERM; \
-	CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) provision --force --env-file "$(ACCOUNT_ADMIN_ENV)"; \
-	PROVISION_EXIT=$$?; \
+	if CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) provision --force --env-file "$(ACCOUNT_ADMIN_ENV)"; then \
+		PROVISION_EXIT=0; \
+	else \
+		PROVISION_EXIT=$$?; \
+	fi; \
 	if [ "$$PROVISION_EXIT" -ne 0 ]; then \
 		echo ""; \
 		echo "  ERROR: Provisioning failed (exit $$PROVISION_EXIT). Running teardown in case provisioning partially succeeded."; \
 		TEARDOWN_STARTED=1; \
-		CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; \
-		TEARDOWN_EXIT=$$?; \
+		if CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; then \
+			TEARDOWN_EXIT=0; \
+		else \
+			TEARDOWN_EXIT=$$?; \
+		fi; \
 		if [ "$$TEARDOWN_EXIT" -ne 0 ]; then \
 			echo "  ERROR: Teardown after failed provisioning also failed (exit $$TEARDOWN_EXIT)."; \
 		fi; \
@@ -3023,17 +3033,23 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	echo ""; \
 	echo "── Phase 3: Integration Tests"; \
 	ITEST_SCENARIO="$(if $(SCENARIO),$(SCENARIO),all)"; \
-	cd "$(CLOUD_ROOT)" && $(_ITEST_RUNNER) \
+	if cd "$(CLOUD_ROOT)" && $(_ITEST_RUNNER) \
 		--scenario "$$ITEST_SCENARIO" \
 		--auth-file "$(_ITEST_AUTH)" \
-		$(_ITEST_WH_FLAG) $(_ITEST_KD_FLAG) $(_ITEST_FF_FLAG); \
-	TEST_EXIT=$$?; \
+		$(_ITEST_WH_FLAG) $(_ITEST_KD_FLAG) $(_ITEST_FF_FLAG); then \
+		TEST_EXIT=0; \
+	else \
+		TEST_EXIT=$$?; \
+	fi; \
 	echo ""; \
 	echo "── Phase 4: Teardown (always runs)"; \
 	trap - INT TERM; \
 	TEARDOWN_STARTED=1; \
-	CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; \
-	TEARDOWN_EXIT=$$?; \
+	if CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; then \
+		TEARDOWN_EXIT=0; \
+	else \
+		TEARDOWN_EXIT=$$?; \
+	fi; \
 	echo ""; \
 	if [ "$$TEST_EXIT" -ne 0 ]; then \
 		if [ "$$TEARDOWN_EXIT" -ne 0 ]; then \
