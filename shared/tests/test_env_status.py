@@ -826,7 +826,8 @@ def test_a_receipt_store_without_an_id_counts_no_receipt_and_creates_none(world,
 def test_makefile_documents_both_targets():
     text = (ROOT / "shared" / "Makefile.shared").read_text()
     assert "\nstatus: ## Read-only:" in text and "\nnext: ## Read-only:" in text
-    assert " status next\n" in text.split("\n\n", 1)[0] + "\n"
+    phony = next(line for line in text.splitlines() if line.startswith(".PHONY:")).split()[1:]
+    assert {"status", "next"} <= set(phony)
 
 
 # -- CI: never a target make's CI guard refuses --------------------------------------------------------------------
