@@ -1012,6 +1012,18 @@ If teardown fails completely, check the Databricks Account Console:
 - **Metastores**: Account Console → Data → Unity Catalog → filter by name `genie-test-*` → Delete (check "Force delete")
 - **Groups**: Account Console → User Management → Groups → filter by name `genie-test-admins-*` → Delete
 
+The test runner's own cleanup is scoped to the run, because the test account is
+shared with other teams. Every run has an ID suffix: the provisioned run ID, or a
+random one when there is no test-env state. A state whose run ID isn't at least 6
+lowercase hex characters stops the run before any scenario. Generated group names
+and tag policy keys end with `_<suffix>`. Cleanup deletes only groups and tag policies
+that carry this run's suffix. It drops catalogs (including
+`setup_test_data.py --teardown` and the bank demos), deletes FGAC policies and tag
+assignments, and runs `--nuke-fgac` only on the metastore this run provisioned. Anything else is left in
+place and logged as skipped, including a previous run's leftovers under a
+different suffix. Delete those by hand: filter by the suffix printed in that
+run's log (`Run ID suffix for account-level names: _<suffix>`).
+
 After manually cleaning up, remove the stale state file so subsequent runs start clean:
 
 ```bash
