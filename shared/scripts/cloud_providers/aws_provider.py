@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .base import CloudProvider, StorageResult, CredentialResult
+from ..not_found import is_not_found_error as _is_not_found_error
 
 # ---------------------------------------------------------------------------
 # ANSI helpers
@@ -307,19 +308,6 @@ def _delete_iam_role(cfg: dict, role_name: str, region: str) -> None:
     except Exception as exc:
         _warn(f"Could not delete IAM role {role_name!r}: {exc}")
         raise
-
-
-def _is_not_found_error(exc: Exception) -> bool:
-    text = str(exc).lower()
-    if any(token in text for token in ("nosuchbucket", "nosuchentity", "not found", "notfound", "404")):
-        return True
-    response = getattr(exc, "response", None)
-    if isinstance(response, dict):
-        if response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
-            return True
-        code = str(response.get("Error", {}).get("Code", "")).lower()
-        return code in ("404", "nosuchbucket", "nosuchentity", "notfound")
-    return False
 
 
 # ---------------------------------------------------------------------------

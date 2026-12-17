@@ -82,6 +82,7 @@ def test_state_file_is_unlinked_only_after_successful_run_teardown(monkeypatch, 
     )
     monkeypatch.setattr(runner.time, "strftime", lambda *_args, **_kwargs: "suite")
     monkeypatch.setattr(runner, "_cleanup_account_resources", lambda *args: None)
+    monkeypatch.setattr(runner, "_report_leftover_groups", lambda *args: [])
     monkeypatch.setattr(
         runner,
         "provision_for_scenario",
@@ -116,7 +117,7 @@ def test_state_file_is_unlinked_only_after_successful_run_teardown(monkeypatch, 
     assert state_file.exists()
 
 
-def test_retry_preserves_prior_teardown_failure(monkeypatch, tmp_path, capsys):
+def test_retry_after_prior_teardown_failure_tears_down_fresh_env_and_fails(monkeypatch, tmp_path, capsys):
     env_file = tmp_path / "account.env"
     env_file.write_text("DATABRICKS_ACCOUNT_ID=a\n")
     auth_file = tmp_path / "auth.auto.tfvars"
@@ -124,6 +125,7 @@ def test_retry_preserves_prior_teardown_failure(monkeypatch, tmp_path, capsys):
     state_file = tmp_path / "state.json"
     state_file.write_text("{}")
     calls = []
+    teardowns = []
 
     monkeypatch.setattr(
         runner.argparse.ArgumentParser,
@@ -138,6 +140,7 @@ def test_retry_preserves_prior_teardown_failure(monkeypatch, tmp_path, capsys):
     )
     monkeypatch.setattr(runner.time, "strftime", lambda *_args, **_kwargs: "suite")
     monkeypatch.setattr(runner, "_cleanup_account_resources", lambda *args: None)
+    monkeypatch.setattr(runner, "_report_leftover_groups", lambda *args: [])
 
     def fake_provision(*_args, **_kwargs):
         calls.append(1)
@@ -158,6 +161,16 @@ def test_retry_preserves_prior_teardown_failure(monkeypatch, tmp_path, capsys):
 
     monkeypatch.setattr(runner, "provision_for_scenario", fake_provision)
     monkeypatch.setattr(
+        runner,
+        "run_scenario",
+        lambda *args, **kwargs: {"scenario": "quickstart", "status": "passed", "elapsed": 1},
+    )
+    monkeypatch.setattr(
+        runner,
+        "teardown_scenario",
+        lambda _scenario, state, *_args, **_kwargs: teardowns.append(state) or True,
+    )
+    monkeypatch.setattr(
         runner.subprocess,
         "run",
         lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "1 passed\n", ""),
@@ -171,7 +184,13 @@ def test_retry_preserves_prior_teardown_failure(monkeypatch, tmp_path, capsys):
         raise AssertionError("main() should exit")
 
     assert len(calls) == 2
-    assert "TEARDOWN FAILED" in capsys.readouterr().out
+    # The retry's fresh environment must be torn down (no leak) ...
+    assert teardowns == [str(state_file)]
+    assert not state_file.exists()
+    # ... while the run is still reported as failed.
+    out = capsys.readouterr().out
+    assert "TEARDOWN FAILED (previous attempt)" in out
+    assert "1 scenario(s) FAILED" in out
 
 
 def test_parallel_summary_fails_when_only_teardown_fails(monkeypatch, tmp_path, capsys):
@@ -195,6 +214,7 @@ def test_parallel_summary_fails_when_only_teardown_fails(monkeypatch, tmp_path, 
     )
     monkeypatch.setattr(runner.time, "strftime", lambda *_args, **_kwargs: "suite")
     monkeypatch.setattr(runner, "_cleanup_account_resources", lambda *args: None)
+    monkeypatch.setattr(runner, "_report_leftover_groups", lambda *args: [])
     monkeypatch.setattr(
         runner,
         "provision_for_scenario",

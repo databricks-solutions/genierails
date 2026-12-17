@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .base import CloudProvider, StorageResult, CredentialResult
+from ..not_found import is_not_found_error as _is_not_found_error
 
 # ANSI helpers
 from ._ansi import _green, _red, _cyan, _yellow, _step, _ok, _warn, _err
@@ -251,8 +252,15 @@ class AzureProvider(CloudProvider):
                 if not state.get("azure_storage_account_name"):
                     state.pop("azure_resource_group", None)
             except Exception as exc:
-                failures.append(f"Access Connector {ac_name}: {exc}")
-                _warn(f"Could not delete Access Connector: {exc}")
+                if _is_not_found_error(exc):
+                    _ok(f"Access Connector already absent: {ac_name}")
+                    state.pop("azure_access_connector_name", None)
+                    state.pop("azure_access_connector_id", None)
+                    if not state.get("azure_storage_account_name"):
+                        state.pop("azure_resource_group", None)
+                else:
+                    failures.append(f"Access Connector {ac_name}: {exc}")
+                    _warn(f"Could not delete Access Connector: {exc}")
 
         # Delete Storage Account (includes container and all data)
         sa_name = state.get("azure_storage_account_name")
@@ -268,8 +276,15 @@ class AzureProvider(CloudProvider):
                 if not state.get("azure_access_connector_name"):
                     state.pop("azure_resource_group", None)
             except Exception as exc:
-                failures.append(f"Storage Account {sa_name}: {exc}")
-                _warn(f"Could not delete Storage Account: {exc}")
+                if _is_not_found_error(exc):
+                    _ok(f"Storage Account already absent: {sa_name}")
+                    state.pop("azure_storage_account_name", None)
+                    state.pop("azure_container_name", None)
+                    if not state.get("azure_access_connector_name"):
+                        state.pop("azure_resource_group", None)
+                else:
+                    failures.append(f"Storage Account {sa_name}: {exc}")
+                    _warn(f"Could not delete Storage Account: {exc}")
         return failures
 
     def workspace_create_kwargs(self, region: str) -> dict:

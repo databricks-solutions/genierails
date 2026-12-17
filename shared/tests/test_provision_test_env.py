@@ -8,6 +8,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+import requests
+from botocore.exceptions import ClientError
+from databricks.sdk.errors import NotFound, PermissionDenied
+from databricks.sdk.errors.parser import _Parser
 
 from scripts import provision_test_env
 
@@ -204,6 +208,57 @@ def test_test_ci_tears_down_after_integration_failure(tmp_path):
     assert "CI Pipeline FAILED (integration tests)" in result.stdout
 
 
+def test_test_ci_tears_down_after_provision_failure_and_preserves_exit(tmp_path):
+    log = tmp_path / "python.log"
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir()
+    python = stub_dir / "python3"
+    python.write_text(
+        "#!/bin/sh\n"
+        "case \"$*\" in\n"
+        "  *\"check_deps.py\"*) exit 0 ;;\n"
+        "  *\"databricks_compute.py\"*) exit 0 ;;\n"
+        "  *\"ci_guard.py ci-status\"*) echo genierails-ci-status:v1:not-ci; exit 0 ;;\n"
+        "  *\"ci_guard.py apply\"*) echo genierails-ci-guard:v1:allowed; exit 0 ;;\n"
+        "  *\"-m pytest tests/\"*) exit 0 ;;\n"
+        "  *\"provision_test_env.py provision\"*) echo provision >> \"$GENIERAILS_STUB_LOG\"; exit 23 ;;\n"
+        "  *\"provision_test_env.py teardown\"*) echo teardown >> \"$GENIERAILS_STUB_LOG\"; exit 0 ;;\n"
+        "  *\"run_integration_tests.py\"*) echo integration >> \"$GENIERAILS_STUB_LOG\"; exit 0 ;;\n"
+        "esac\n"
+        "echo unexpected:$* >> \"$GENIERAILS_STUB_LOG\"\n"
+        "exit 99\n"
+    )
+    python.chmod(0o755)
+    account_env = tmp_path / "account-admin.aws.env"
+    account_env.write_text("DATABRICKS_ACCOUNT_ID=a\n")
+    cloud_root = tmp_path / "aws"
+    cloud_root.mkdir()
+
+    result = subprocess.run(
+        [
+            "make",
+            "--no-print-directory",
+            "test-ci",
+            f"CLOUD_ROOT={cloud_root}",
+            f"SHARED_ROOT={ROOT / 'shared'}",
+            f"ACCOUNT_ADMIN_ENV={account_env}",
+        ],
+        cwd=ROOT / "aws",
+        text=True,
+        capture_output=True,
+        env=_clean_env(
+            PATH=f"{stub_dir}{os.pathsep}{os.environ['PATH']}",
+            GENIERAILS_STUB_LOG=str(log),
+            GENIERAILS_ALLOW_CI_APPLY="1",
+        ),
+    )
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "Error 23" in result.stderr
+    assert log.read_text().splitlines() == ["provision", "teardown"]
+    assert "Provisioning failed (exit 23). Running teardown" in result.stdout
+
+
 @pytest.mark.parametrize(("sig", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
 def test_test_ci_signal_trap_tears_down_after_provision(tmp_path, sig, exit_code):
     log = tmp_path / "python.log"
@@ -251,7 +306,7 @@ def test_test_ci_signal_trap_tears_down_after_provision(tmp_path, sig, exit_code
         start_new_session=True,
     )
     try:
-        deadline = time.time() + 10
+        deadline = time.time() + 60  # generous: the full suite runs this under heavy -n auto load
         while time.time() < deadline:
             if log.exists() and "integration" in log.read_text():
                 break
@@ -259,7 +314,7 @@ def test_test_ci_signal_trap_tears_down_after_provision(tmp_path, sig, exit_code
         else:
             raise AssertionError("integration phase did not start")
         os.killpg(proc.pid, sig)
-        stdout, stderr = proc.communicate(timeout=10)
+        stdout, stderr = proc.communicate(timeout=60)
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -369,6 +424,16 @@ def test_aws_teardown_keeps_failed_delete_entries(monkeypatch):
     assert state["bucket_created"] is True
 
 
+def _aws_client_error(code, status, message):
+    return ClientError(
+        {
+            "Error": {"Code": code, "Message": message},
+            "ResponseMetadata": {"HTTPStatusCode": status},
+        },
+        "DeleteTestResource",
+    )
+
+
 def test_aws_teardown_treats_not_found_as_success(monkeypatch):
     from scripts.cloud_providers import aws_provider
 
@@ -380,9 +445,21 @@ def test_aws_teardown_treats_not_found_as_success(monkeypatch):
         "ext_loc_prefix": "genie-test-run",
         "region": "us-east-1",
     }
-    monkeypatch.setattr(aws_provider, "_delete_iam_role", lambda *args: (_ for _ in ()).throw(RuntimeError("NoSuchEntity")))
-    monkeypatch.setattr(aws_provider, "_delete_s3_prefix", lambda *args: (_ for _ in ()).throw(RuntimeError("NoSuchBucket")))
-    monkeypatch.setattr(aws_provider, "_delete_s3_bucket", lambda *args: (_ for _ in ()).throw(RuntimeError("404")))
+    monkeypatch.setattr(
+        aws_provider,
+        "_delete_iam_role",
+        lambda *args: (_ for _ in ()).throw(_aws_client_error("NoSuchEntity", 400, "role missing")),
+    )
+    monkeypatch.setattr(
+        aws_provider,
+        "_delete_s3_prefix",
+        lambda *args: (_ for _ in ()).throw(_aws_client_error("NoSuchBucket", 404, "bucket missing")),
+    )
+    monkeypatch.setattr(
+        aws_provider,
+        "_delete_s3_bucket",
+        lambda *args: (_ for _ in ()).throw(_aws_client_error("404", 404, "bucket missing")),
+    )
 
     failures = aws_provider.AWSProvider().teardown_storage({}, state)
 
@@ -392,6 +469,29 @@ def test_aws_teardown_treats_not_found_as_success(monkeypatch):
     assert "ext_loc_prefix" not in state
     assert "bucket_name" not in state
     assert "bucket_created" not in state
+
+
+def test_aws_access_denied_with_404_in_message_is_not_not_found(monkeypatch):
+    from scripts.cloud_providers import aws_provider
+
+    state = {
+        "iam_role_name": "genie-test-uc-role-run404",
+        "iam_role_arn": "arn",
+        "region": "us-east-1",
+    }
+    error = _aws_client_error(
+        "AccessDenied",
+        403,
+        "User arn:aws:sts::123404567890:assumed-role/ci/x cannot delete role genie-test-uc-role-run404",
+    )
+    monkeypatch.setattr(aws_provider, "_delete_iam_role", lambda *args: (_ for _ in ()).throw(error))
+
+    failures = aws_provider.AWSProvider().teardown_storage({}, state)
+
+    assert len(failures) == 1
+    assert failures[0].startswith("IAM role genie-test-uc-role-run404:")
+    assert state["iam_role_name"] == "genie-test-uc-role-run404"
+    assert state["iam_role_arn"] == "arn"
 
 
 class _DeleteAPI:
@@ -482,7 +582,7 @@ def test_storage_credential_not_found_is_success_and_drops_record(monkeypatch):
     account_client = _TeardownAccountClient()
     account_client.storage_credentials = _DeleteAPI(
         fail=True,
-        error=RuntimeError("RESOURCE_DOES_NOT_EXIST: credential not found"),
+        error=NotFound("Storage Credential 'test-ext-loc-cred' does not exist."),
     )
     _saved, cleared = _run_teardown(
         monkeypatch,
@@ -496,6 +596,198 @@ def test_storage_credential_not_found_is_success_and_drops_record(monkeypatch):
     assert cleared == [True]
     assert "storage_credential_name" not in state
     assert "storage_credential_id" not in state
+
+
+def _sdk_error(status, body):
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps(body).encode()
+    response.headers["Content-Type"] = "application/json"
+    response.url = "https://dbc.example.com/api/2.1/test"
+    response.request = requests.Request("GET", response.url).prepare()
+    return _Parser().get_api_error(response)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"error_code": "METASTORE_DOES_NOT_EXIST", "message": "Metastore 'm' does not exist."},
+        {
+            "error_code": "STORAGE_CREDENTIAL_DOES_NOT_EXIST",
+            "message": "Storage Credential 'c' does not exist.",
+        },
+        {"error_code": "NOT_FOUND", "message": "Policy p does not exist."},
+    ],
+)
+def test_sdk_parser_not_found_errors_are_not_found(body):
+    error = _sdk_error(404, body)
+
+    assert isinstance(error, NotFound)
+    assert provision_test_env._is_not_found_error(error) is True
+
+
+def test_permission_denied_not_found_text_is_not_not_found():
+    error = PermissionDenied("principal was not found in workspace run 404")
+
+    assert provision_test_env._is_not_found_error(error) is False
+
+
+_FULL_AWS_TEARDOWN_STATE = {
+    "cloud_provider": "aws",
+    "workspace_id": 404,
+    "workspace_name": "genie-test-ws-run404",
+    "workspace_host": "https://dbc-404.cloud.databricks.com",
+    "metastore_id": "ms-404",
+    "metastore_name": "genie-test-ms-run404",
+    "ext_loc_url": "s3://bucket/genie-test-run404",
+    "account_id": "account-404",
+    "sp_client_id": "client",
+    "admin_group_id": "group-404",
+    "admin_group_name": "genie-test-admins-run404",
+    "storage_credential_name": "genie-test-cred-run404",
+    "storage_credential_id": "cred-404",
+    "iam_role_name": "genie-test-uc-role-run404",
+    "iam_role_arn": "arn:aws:iam::123404567890:role/genie-test-uc-role-run404",
+    "bucket_name": "genie-test-bucket-run404",
+    "bucket_created": True,
+    "ext_loc_prefix": "genie-test-run404",
+    "region": "us-east-1",
+}
+
+
+def test_access_denied_mentioning_404_keeps_every_record_and_fails_teardown(monkeypatch):
+    """A permission error whose text contains '404' must never count as already-deleted."""
+    from scripts.cloud_providers import aws_provider
+
+    state = dict(_FULL_AWS_TEARDOWN_STATE)
+    aws_denied = _aws_client_error(
+        "AccessDenied",
+        403,
+        "User arn:aws:sts::123404567890:assumed-role/ci/run404 is not authorized; 404",
+    )
+    for name in ("_delete_iam_role", "_delete_s3_prefix", "_delete_s3_bucket"):
+        monkeypatch.setattr(aws_provider, name, lambda *args, _e=aws_denied: (_ for _ in ()).throw(_e))
+    dbx_denied = _sdk_error(
+        403,
+        {"error_code": "PERMISSION_DENIED", "message": "Principal for account-404 run404 not found (404)"},
+    )
+    assert isinstance(dbx_denied, PermissionDenied)
+    account_client = _TeardownAccountClient()
+    for api in ("storage_credentials", "metastores", "groups", "workspaces"):
+        setattr(account_client, api, _DeleteAPI(fail=True, error=dbx_denied))
+    saved, cleared = _run_teardown(monkeypatch, state, account_client, aws_provider.AWSProvider())
+
+    with pytest.raises(SystemExit) as exc:
+        provision_test_env.cmd_teardown()
+
+    assert exc.value.code == 1
+    assert cleared == []
+    for key, value in _FULL_AWS_TEARDOWN_STATE.items():
+        assert state.get(key) == value, key
+        assert saved[-1].get(key) == value, key
+
+
+_SCIM_GROUP_NOT_FOUND = {
+    "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+    "detail": "Group with id group-404 not found.",
+    "status": "404",
+}
+
+
+@pytest.mark.parametrize(
+    ("api", "status", "body", "dropped_keys"),
+    [
+        (
+            "metastores",
+            404,
+            {"error_code": "METASTORE_DOES_NOT_EXIST", "message": "Metastore 'ms-404' does not exist."},
+            ("metastore_id", "metastore_name", "ext_loc_url"),
+        ),
+        (
+            "storage_credentials",
+            404,
+            {"error_code": "STORAGE_CREDENTIAL_DOES_NOT_EXIST", "message": "Storage Credential does not exist."},
+            ("storage_credential_name", "storage_credential_id"),
+        ),
+        (
+            "workspaces",
+            404,
+            {"error_code": "RESOURCE_DOES_NOT_EXIST", "message": "Workspace 404 does not exist."},
+            ("workspace_id", "workspace_name", "workspace_host"),
+        ),
+        ("groups", 404, _SCIM_GROUP_NOT_FOUND, ("admin_group_id", "admin_group_name")),
+    ],
+)
+def test_already_deleted_databricks_resource_is_recognised_as_gone(monkeypatch, api, status, body, dropped_keys):
+    state = {
+        key: value
+        for key, value in _FULL_AWS_TEARDOWN_STATE.items()
+        if key not in ("iam_role_name", "iam_role_arn", "bucket_name", "bucket_created", "ext_loc_prefix")
+    }
+    error = _sdk_error(status, body)
+    assert isinstance(error, NotFound)
+    account_client = _TeardownAccountClient()
+    setattr(account_client, api, _DeleteAPI(fail=True, error=error))
+    _saved, cleared = _run_teardown(monkeypatch, state, account_client, _TeardownProvider())
+
+    provision_test_env.cmd_teardown()
+
+    assert getattr(account_client, api).calls, api
+    assert cleared == [True]
+    for key in dropped_keys:
+        assert key not in state
+
+
+def _run_azure_teardown_storage(monkeypatch, connector_error, storage_error):
+    import azure.identity
+    import azure.mgmt.databricks
+    import azure.mgmt.storage
+    from scripts.cloud_providers import azure_provider
+
+    def _raiser(error):
+        def _call(*_args, **_kwargs):
+            raise error
+        return _call
+
+    db_client = SimpleNamespace(access_connectors=SimpleNamespace(begin_delete=_raiser(connector_error)))
+    storage_client = SimpleNamespace(storage_accounts=SimpleNamespace(delete=_raiser(storage_error)))
+    monkeypatch.setattr(azure_provider, "_ensure_azure_deps", lambda: None)
+    monkeypatch.setattr(azure.identity, "DefaultAzureCredential", lambda: object())
+    monkeypatch.setattr(azure.mgmt.databricks, "AzureDatabricksManagementClient", lambda *_a: db_client)
+    monkeypatch.setattr(azure.mgmt.storage, "StorageManagementClient", lambda *_a: storage_client)
+    state = {
+        "azure_resource_group": "rg-404",
+        "azure_access_connector_name": "ac-run404",
+        "azure_access_connector_id": "/subscriptions/404/ac",
+        "azure_storage_account_name": "sarun404",
+        "azure_container_name": "c",
+    }
+    failures = azure_provider.AzureProvider().teardown_storage({"AZURE_SUBSCRIPTION_ID": "sub"}, state)
+    return failures, state
+
+
+def test_azure_teardown_storage_drops_records_for_typed_not_found(monkeypatch):
+    from azure.core.exceptions import ResourceNotFoundError
+
+    failures, state = _run_azure_teardown_storage(
+        monkeypatch, ResourceNotFoundError("gone"), ResourceNotFoundError("gone")
+    )
+
+    assert failures == []
+    assert state == {}
+
+
+def test_azure_teardown_storage_keeps_records_for_forbidden_mentioning_404(monkeypatch):
+    from azure.core.exceptions import HttpResponseError
+
+    forbidden = HttpResponseError("AuthorizationFailed on /subscriptions/404/ac: ResourceNotFound 404")
+    forbidden.status_code = 403
+    failures, state = _run_azure_teardown_storage(monkeypatch, forbidden, forbidden)
+
+    assert len(failures) == 2
+    assert state["azure_access_connector_name"] == "ac-run404"
+    assert state["azure_storage_account_name"] == "sarun404"
+    assert state["azure_resource_group"] == "rg-404"
 
 
 def test_teardown_calls_provider_workspace_delete_when_only_name_is_recorded(monkeypatch):

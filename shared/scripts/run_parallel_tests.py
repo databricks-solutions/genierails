@@ -444,10 +444,15 @@ def main():
                 try:
                     result = f.result()
                     if provision_results[s].get("teardown_failed"):
-                        result["teardown_failed"] = True
+                        # The earlier attempt's teardown failed, so the run must
+                        # be reported as failed — but a freshly provisioned retry
+                        # env keeps status "provisioned" so Phase 3 still tears
+                        # it down (otherwise that new env would leak).
+                        result["prior_teardown_failed"] = True
                         if result.get("status") == "provisioned":
-                            result["status"] = "provision_failed"
                             result["error"] = "previous teardown failed"
+                        else:
+                            result["teardown_failed"] = True
                     provision_results[s] = result
                 except Exception as exc:
                     provision_results[s] = {
@@ -511,6 +516,8 @@ def main():
                 result = _crash_result(scenario, exc)
             if result["status"] != "passed":
                 _abort = True
+            if info.get("prior_teardown_failed"):
+                result["prior_teardown_failed"] = True
             return result
         finally:
             if not keep_envs and "state_file" in info:
@@ -551,6 +558,9 @@ def main():
             e = r.get("elapsed", 0)
             if r["status"] == "passed":
                 print(f"  {s:<22}  {_green(f'PASSED  ({e:.0f}s)')}")
+                if r.get("prior_teardown_failed"):
+                    print(f"  {'':<22}  {_yellow('TEARDOWN FAILED (previous attempt)')}")
+                    all_passed = False
             elif r["status"] == "teardown_failed":
                 print(f"  {s:<22}  {_red(f'TEARDOWN FAILED  ({e:.0f}s)')}")
                 all_passed = False
@@ -559,6 +569,8 @@ def main():
                 all_passed = False
             else:
                 print(f"  {s:<22}  {_red(f'FAILED  ({e:.0f}s)')}")
+                if r.get("prior_teardown_failed"):
+                    print(f"  {'':<22}  {_yellow('TEARDOWN FAILED (previous attempt)')}")
                 if r.get("teardown_failed"):
                     print(f"  {'':<22}  {_yellow('TEARDOWN FAILED')}")
                 all_passed = False
@@ -570,7 +582,8 @@ def main():
     if all_passed:
         print(f"  {_green(_bold('All scenarios PASSED'))}")
     else:
-        p = sum(1 for r in test_results.values() if r["status"] == "passed")
+        p = sum(1 for r in test_results.values()
+                if r["status"] == "passed" and not r.get("prior_teardown_failed"))
         print(f"  {_red(_bold(f'{len(scenarios) - p} scenario(s) FAILED'))}")
     print(f"\n  Logs: {log_dir}")
     print("=" * 64)

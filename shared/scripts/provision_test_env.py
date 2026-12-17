@@ -99,8 +99,10 @@ _shared_path.ensure()
 
 try:
     from .auth_tfvars import write_auth_tfvars
+    from .not_found import is_not_found_error as _is_not_found_error
 except ImportError:  # run directly as scripts/provision_test_env.py
     from scripts.auth_tfvars import write_auth_tfvars
+    from scripts.not_found import is_not_found_error as _is_not_found_error
 
 if TYPE_CHECKING:
     from scripts.cloud_providers.base import CloudProvider
@@ -680,24 +682,6 @@ def _load_state() -> dict | None:
         return json.loads(STATE_FILE.read_text())
     except json.JSONDecodeError as exc:
         raise StateFileError(f"State file {STATE_FILE} is not valid JSON: {exc}") from exc
-
-
-def _is_not_found_error(exc: Exception) -> bool:
-    text = str(exc).lower()
-    if any(token in text for token in ("notfound", "not found", "resource does not exist", "resourcedoesnotexist")):
-        return True
-    for attr in ("status_code", "http_status_code"):
-        if getattr(exc, attr, None) == 404:
-            return True
-    response = getattr(exc, "response", None)
-    if isinstance(response, dict):
-        if response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
-            return True
-        code = str(response.get("Error", {}).get("Code", "")).lower()
-        if code in ("404", "notfound", "resourcedoesnotexist", "nosuchentity", "nosuchbucket"):
-            return True
-    code = str(getattr(exc, "error_code", "") or getattr(exc, "code", "")).lower()
-    return code in ("404", "notfound", "resourcedoesnotexist", "resource_does_not_exist")
 
 
 def _clear_state() -> None:

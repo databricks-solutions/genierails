@@ -2980,6 +2980,9 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	@#
 	@# Example (GitHub Actions):
 	@#   - run: make test-ci ACCOUNT_ADMIN_ENV=$${{ secrets.ADMIN_ENV_FILE }}
+	@# A cancelled CI run is force-killed seconds after SIGTERM, so the teardown
+	@# below may not finish; also add an `if: always()` step that runs
+	@# provision_test_env.py teardown (see shared/docs/integration-testing.md).
 	@set -e; \
 	echo ""; \
 	echo "╔══════════════════════════════════════════════════════════════╗"; \
