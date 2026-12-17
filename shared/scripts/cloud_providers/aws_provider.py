@@ -292,10 +292,16 @@ def _delete_iam_role(cfg: dict, role_name: str, region: str) -> None:
     iam     = session.client("iam")
 
     try:
-        for policy in iam.list_role_policies(RoleName=role_name).get("PolicyNames", []):
-            iam.delete_role_policy(RoleName=role_name, PolicyName=policy)
+        policy_names = iam.list_role_policies(RoleName=role_name).get("PolicyNames", [])
     except iam.exceptions.NoSuchEntityException:
-        return  # role doesn't exist — nothing to do
+        return  # list_role_policies addresses only the role: the role doesn't exist
+    for policy in policy_names:
+        try:
+            iam.delete_role_policy(RoleName=role_name, PolicyName=policy)
+        except iam.exceptions.NoSuchEntityException:
+            # Names the inline POLICY (or the role) — never proof the role is
+            # gone.  Carry on; delete_role below is the authoritative check.
+            continue
 
     try:
         for p in iam.list_attached_role_policies(RoleName=role_name).get("AttachedPolicies", []):
@@ -477,7 +483,7 @@ class AWSProvider(CloudProvider):
                 state.pop("iam_role_name", None)
                 state.pop("iam_role_arn", None)
             except Exception as exc:
-                if _is_not_found_error(exc):
+                if _is_not_found_error(exc, target="aws_iam_role"):
                     _ok(f"IAM role already absent: {iam_role_name}")
                     state.pop("iam_role_name", None)
                     state.pop("iam_role_arn", None)
@@ -502,13 +508,10 @@ class AWSProvider(CloudProvider):
                 state.pop("ext_loc_prefix", None)
                 prefix_deleted = True
             except Exception as exc:
-                if _is_not_found_error(exc):
-                    _ok(f"S3 bucket already absent while deleting prefix: s3://{bucket_name}")
-                    state.pop("ext_loc_prefix", None)
-                    prefix_deleted = True
-                else:
-                    failures.append(f"S3 prefix s3://{bucket_name}/{ext_loc_prefix}: {exc}")
-                    _warn(f"Could not clean S3 prefix: {exc}")
+                # No not-found case: an already-empty prefix deletes cleanly,
+                # and NoSuchBucket names the parent bucket, not the prefix.
+                failures.append(f"S3 prefix s3://{bucket_name}/{ext_loc_prefix}: {exc}")
+                _warn(f"Could not clean S3 prefix: {exc}")
         elif not ext_loc_prefix:
             prefix_deleted = True
         if bucket_name and bucket_created:
@@ -518,7 +521,7 @@ class AWSProvider(CloudProvider):
                 state.pop("bucket_name", None)
                 state.pop("bucket_created", None)
             except Exception as exc:
-                if _is_not_found_error(exc):
+                if _is_not_found_error(exc, target="aws_s3_bucket"):
                     _ok(f"S3 bucket already absent: s3://{bucket_name}")
                     state.pop("bucket_name", None)
                     state.pop("bucket_created", None)

@@ -998,6 +998,29 @@ def _teardown_aws_serverless_budget_policy(account_client, state: dict) -> None:
         )
 
 
+def _aws_serverless_budget_policy_confirmed_gone(account_client, state: dict) -> bool:
+    """True only if an account-level GET proves the recorded policy is gone.
+
+    The DELETE needs the workspace context header, so its not-found errors
+    (e.g. WORKSPACE_DOES_NOT_EXIST / RESOURCE_DOES_NOT_EXIST when that
+    workspace is gone or wrong) can describe the CONTEXT, not the policy.
+    This GET is sent without X-Databricks-Org-Id: its only addressed resource
+    is the policy itself.  Any other outcome — the policy is returned, or the
+    GET fails for another reason — means "not proven gone".
+    """
+    policy_id = state.get("serverless_budget_policy_id")
+    if not policy_id:
+        return False
+    account_id = account_client.config.account_id
+    try:
+        account_client.api_client.do(
+            "GET", f"/api/2.1/accounts/{account_id}/budget-policies/{policy_id}",
+        )
+    except Exception as exc:
+        return _is_not_found_error(exc, target="databricks_budget_policy_account_get")
+    return False
+
+
 def _serverless_usage_policy_tfvar(state: dict) -> str:
     """Render the AWS-only policy handoff consumed by classification bootstrap."""
     policy_id = state.get("serverless_budget_policy_id")
@@ -1615,7 +1638,9 @@ def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
             state.pop("serverless_budget_policy_name", None)
             _save_state(state)
         except Exception as exc:
-            if _is_not_found_error(exc):
+            # Never classify the DELETE error itself: it ran under the workspace
+            # context, so a not-found may name that context, not the policy.
+            if _aws_serverless_budget_policy_confirmed_gone(a, state):
                 _ok(f"Serverless usage policy already absent ({policy_id})")
                 state.pop("serverless_budget_policy_id", None)
                 state.pop("serverless_budget_policy_name", None)
@@ -1643,7 +1668,7 @@ def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
             state.pop("storage_credential_id", None)
             _save_state(state)
         except Exception as exc:
-            if _is_not_found_error(exc):
+            if _is_not_found_error(exc, target="databricks_storage_credential"):
                 _ok(f"Storage credential already absent ({storage_credential_name})")
                 state.pop("storage_credential_name", None)
                 state.pop("storage_credential_id", None)
@@ -1685,7 +1710,7 @@ def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
             state.pop("ext_loc_url", None)
             _save_state(state)
         except Exception as exc:
-            if _is_not_found_error(exc):
+            if _is_not_found_error(exc, target="databricks_metastore"):
                 _ok(f"Metastore already absent ({ms_name})")
                 state.pop("metastore_id", None)
                 state.pop("metastore_name", None)
@@ -1712,7 +1737,7 @@ def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
             state.pop("admin_group_name", None)
             _save_state(state)
         except Exception as exc:
-            if _is_not_found_error(exc):
+            if _is_not_found_error(exc, target="databricks_group"):
                 _ok(f"Admin group already absent ({group_name})")
                 state.pop("admin_group_id", None)
                 state.pop("admin_group_name", None)
@@ -1736,7 +1761,7 @@ def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
                 state.pop("workspace_host", None)
                 _save_state(state)
             except Exception as exc:
-                if _is_not_found_error(exc):
+                if _is_not_found_error(exc, target="databricks_workspace"):
                     _ok(f"Workspace already absent ({ws_name})")
                     state.pop("workspace_id", None)
                     state.pop("workspace_name", None)
@@ -1755,7 +1780,7 @@ def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
                 state.pop("workspace_host", None)
                 _save_state(state)
             except Exception as exc:
-                if _is_not_found_error(exc):
+                if _is_not_found_error(exc, target="databricks_workspace"):
                     _ok(f"Workspace already absent ({ws_name})")
                     state.pop("workspace_id", None)
                     state.pop("workspace_name", None)

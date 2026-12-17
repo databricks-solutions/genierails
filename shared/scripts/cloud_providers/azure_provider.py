@@ -252,7 +252,7 @@ class AzureProvider(CloudProvider):
                 if not state.get("azure_storage_account_name"):
                     state.pop("azure_resource_group", None)
             except Exception as exc:
-                if _is_not_found_error(exc):
+                if _is_not_found_error(exc, target="azure_access_connector"):
                     _ok(f"Access Connector already absent: {ac_name}")
                     state.pop("azure_access_connector_name", None)
                     state.pop("azure_access_connector_id", None)
@@ -276,7 +276,7 @@ class AzureProvider(CloudProvider):
                 if not state.get("azure_access_connector_name"):
                     state.pop("azure_resource_group", None)
             except Exception as exc:
-                if _is_not_found_error(exc):
+                if _is_not_found_error(exc, target="azure_storage_account"):
                     _ok(f"Storage Account already absent: {sa_name}")
                     state.pop("azure_storage_account_name", None)
                     state.pop("azure_container_name", None)
@@ -408,21 +408,26 @@ class AzureProvider(CloudProvider):
             })
             with urllib.request.urlopen(req) as resp:
                 pass
-            # Poll until gone (202 means async deletion)
+            # Poll until gone (202 means async deletion).  Only an ARM 404
+            # naming the workspace itself proves it is gone: ResourceGroupNotFound
+            # or SubscriptionNotFound name the parent and are raised.
             deadline = time.time() + 600
+            gone = False
             while time.time() < deadline:
                 time.sleep(15)
                 try:
                     get_req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
                     with urllib.request.urlopen(get_req) as resp:
-                        data = json.loads(resp.read())
-                    state_val = data.get("properties", {}).get("provisioningState", "")
-                    if state_val == "Deleting":
-                        continue
+                        json.loads(resp.read())
                 except urllib.error.HTTPError as e:
-                    if e.code == 404:
+                    if _is_not_found_error(e, target="databricks_workspace"):
+                        gone = True
                         break
                     raise
+            if not gone:
+                raise TimeoutError(
+                    f"Azure workspace {ws_name} still present after 600 s of delete polling"
+                )
             _ok(f"Workspace deleted: {ws_name}")
         except Exception as exc:
             _warn(f"Could not delete workspace via ARM: {exc}")

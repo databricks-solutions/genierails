@@ -450,15 +450,11 @@ def test_aws_teardown_treats_not_found_as_success(monkeypatch):
         "_delete_iam_role",
         lambda *args: (_ for _ in ()).throw(_aws_client_error("NoSuchEntity", 400, "role missing")),
     )
-    monkeypatch.setattr(
-        aws_provider,
-        "_delete_s3_prefix",
-        lambda *args: (_ for _ in ()).throw(_aws_client_error("NoSuchBucket", 404, "bucket missing")),
-    )
+    monkeypatch.setattr(aws_provider, "_delete_s3_prefix", lambda *args: None)
     monkeypatch.setattr(
         aws_provider,
         "_delete_s3_bucket",
-        lambda *args: (_ for _ in ()).throw(_aws_client_error("404", 404, "bucket missing")),
+        lambda *args: (_ for _ in ()).throw(_aws_client_error("NoSuchBucket", 404, "bucket missing")),
     )
 
     failures = aws_provider.AWSProvider().teardown_storage({}, state)
@@ -506,8 +502,30 @@ class _DeleteAPI:
             raise self.error
 
 
+class _BudgetPolicyAPI:
+    """Stand-in for AccountClient.api_client: scripted DELETE / GET outcomes."""
+
+    def __init__(self, delete_error=None, get_result=None, get_error=None):
+        self.delete_error = delete_error
+        self.get_result = get_result if get_result is not None else {"policy_id": "policy-123"}
+        self.get_error = get_error
+        self.calls = []
+
+    def do(self, method, path, **kwargs):
+        self.calls.append((method, path, kwargs))
+        if method == "DELETE" and self.delete_error is not None:
+            raise self.delete_error
+        if method == "GET":
+            if self.get_error is not None:
+                raise self.get_error
+            return self.get_result
+        return {}
+
+
 class _TeardownAccountClient:
     def __init__(self, *, storage_delete_fails=False):
+        self.config = SimpleNamespace(account_id="account-123")
+        self.api_client = _BudgetPolicyAPI()
         self.storage_credentials = _DeleteAPI(fail=storage_delete_fails)
         self.metastore_assignments = _DeleteAPI()
         self.metastores = _DeleteAPI()
@@ -582,7 +600,13 @@ def test_storage_credential_not_found_is_success_and_drops_record(monkeypatch):
     account_client = _TeardownAccountClient()
     account_client.storage_credentials = _DeleteAPI(
         fail=True,
-        error=NotFound("Storage Credential 'test-ext-loc-cred' does not exist."),
+        error=_sdk_error(
+            404,
+            {
+                "error_code": "STORAGE_CREDENTIAL_DOES_NOT_EXIST",
+                "message": "Storage Credential 'test-ext-loc-cred' does not exist.",
+            },
+        ),
     )
     _saved, cleared = _run_teardown(
         monkeypatch,
@@ -606,30 +630,6 @@ def _sdk_error(status, body):
     response.url = "https://dbc.example.com/api/2.1/test"
     response.request = requests.Request("GET", response.url).prepare()
     return _Parser().get_api_error(response)
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"error_code": "METASTORE_DOES_NOT_EXIST", "message": "Metastore 'm' does not exist."},
-        {
-            "error_code": "STORAGE_CREDENTIAL_DOES_NOT_EXIST",
-            "message": "Storage Credential 'c' does not exist.",
-        },
-        {"error_code": "NOT_FOUND", "message": "Policy p does not exist."},
-    ],
-)
-def test_sdk_parser_not_found_errors_are_not_found(body):
-    error = _sdk_error(404, body)
-
-    assert isinstance(error, NotFound)
-    assert provision_test_env._is_not_found_error(error) is True
-
-
-def test_permission_denied_not_found_text_is_not_not_found():
-    error = PermissionDenied("principal was not found in workspace run 404")
-
-    assert provision_test_env._is_not_found_error(error) is False
 
 
 _FULL_AWS_TEARDOWN_STATE = {
@@ -766,11 +766,46 @@ def _run_azure_teardown_storage(monkeypatch, connector_error, storage_error):
     return failures, state
 
 
-def test_azure_teardown_storage_drops_records_for_typed_not_found(monkeypatch):
-    from azure.core.exceptions import ResourceNotFoundError
+def _azure_error(status, code):
+    """A real azure-core error, raised the way azure-mgmt clients raise them."""
+    from azure.core.exceptions import (
+        ClientAuthenticationError,
+        HttpResponseError,
+        ResourceNotFoundError,
+        map_error,
+    )
+    from azure.core.pipeline.transport import RequestsTransportResponse
+    from azure.core.rest import HttpRequest
+    from azure.mgmt.core.exceptions import ARMErrorFormat
 
+    raw = requests.Response()
+    raw.status_code = status
+    raw.reason = "reason"
+    raw._content = json.dumps({"error": {"code": code, "message": "m"}}).encode()
+    raw.headers["Content-Type"] = "application/json"
+    response = RequestsTransportResponse(HttpRequest("DELETE", "https://management.azure.com/x"), raw)
+    try:
+        map_error(
+            status_code=status,
+            response=response,
+            error_map={401: ClientAuthenticationError, 404: ResourceNotFoundError},
+        )
+        raise HttpResponseError(response=response, error_format=ARMErrorFormat)
+    except HttpResponseError as exc:
+        return exc
+
+
+def _arm_http_error(status, code):
+    import io
+    import urllib.error
+
+    body = json.dumps({"error": {"code": code, "message": "m"}}).encode()
+    return urllib.error.HTTPError("https://management.azure.com/x", status, "reason", {}, io.BytesIO(body))
+
+
+def test_azure_teardown_storage_drops_records_for_typed_not_found(monkeypatch):
     failures, state = _run_azure_teardown_storage(
-        monkeypatch, ResourceNotFoundError("gone"), ResourceNotFoundError("gone")
+        monkeypatch, _azure_error(404, "ResourceNotFound"), _azure_error(404, "ResourceNotFound")
     )
 
     assert failures == []
@@ -788,6 +823,260 @@ def test_azure_teardown_storage_keeps_records_for_forbidden_mentioning_404(monke
     assert state["azure_access_connector_name"] == "ac-run404"
     assert state["azure_storage_account_name"] == "sarun404"
     assert state["azure_resource_group"] == "rg-404"
+
+
+# ── Parent / context missing must never count as the TARGET being gone ──────
+_POLICY_STATE = {
+    "cloud_provider": "aws",
+    "workspace_id": 12345,
+    "workspace_name": "ws",
+    "account_id": "account-123",
+    "sp_client_id": "client",
+    "serverless_budget_policy_id": "policy-123",
+    "serverless_budget_policy_name": "genierails-ci-run123",
+}
+
+
+def _dbx(status, code, message="m"):
+    return _sdk_error(status, {"error_code": code, "message": message})
+
+
+@pytest.mark.parametrize("delete_code", ["WORKSPACE_DOES_NOT_EXIST", "RESOURCE_DOES_NOT_EXIST"])
+@pytest.mark.parametrize(
+    "get_outcome",
+    [
+        {"get_result": {"policy_id": "policy-123"}},  # policy still exists
+        {"get_error": _dbx(403, "PERMISSION_DENIED", "budget policy 404 not found")},
+        {"get_error": _dbx(404, "WORKSPACE_DOES_NOT_EXIST")},
+    ],
+    ids=["policy-still-exists", "get-denied", "get-context-missing"],
+)
+def test_budget_policy_delete_context_missing_keeps_record_and_fails(monkeypatch, delete_code, get_outcome):
+    """The DELETE runs under X-Databricks-Org-Id: its not-found may name that
+    workspace context, so the record survives unless the policy is proven gone."""
+    state = dict(_POLICY_STATE)
+    account_client = _TeardownAccountClient()
+    account_client.api_client = _BudgetPolicyAPI(delete_error=_dbx(404, delete_code), **get_outcome)
+    saved, cleared = _run_teardown(monkeypatch, state, account_client, _TeardownProvider())
+
+    with pytest.raises(SystemExit) as exc:
+        provision_test_env.cmd_teardown()
+
+    assert exc.value.code == 1
+    assert cleared == []
+    assert state["serverless_budget_policy_id"] == "policy-123"
+    assert saved[-1]["serverless_budget_policy_id"] == "policy-123"
+    assert state["serverless_budget_policy_name"] == "genierails-ci-run123"
+
+
+@pytest.mark.parametrize(
+    "get_error",
+    [_dbx(404, "RESOURCE_DOES_NOT_EXIST"), _dbx(404, "BUDGET_POLICY_DOES_NOT_EXIST")],
+)
+def test_budget_policy_proven_gone_by_account_level_get_drops_record(monkeypatch, get_error):
+    state = dict(_POLICY_STATE)
+    account_client = _TeardownAccountClient()
+    api = _BudgetPolicyAPI(delete_error=_dbx(404, "WORKSPACE_DOES_NOT_EXIST"), get_error=get_error)
+    account_client.api_client = api
+    _saved, cleared = _run_teardown(monkeypatch, state, account_client, _TeardownProvider())
+
+    provision_test_env.cmd_teardown()
+
+    assert cleared == [True]
+    assert "serverless_budget_policy_id" not in state
+    get_calls = [call for call in api.calls if call[0] == "GET"]
+    assert get_calls == [("GET", "/api/2.1/accounts/account-123/budget-policies/policy-123", {})]
+
+
+@pytest.mark.parametrize(
+    ("api", "error_code", "kept_keys"),
+    [
+        ("storage_credentials", "METASTORE_DOES_NOT_EXIST", ("storage_credential_name", "storage_credential_id")),
+        ("storage_credentials", "WORKSPACE_DOES_NOT_EXIST", ("storage_credential_name", "storage_credential_id")),
+        # Parent metastore in the credential's path: generic code is ambiguous.
+        ("storage_credentials", "RESOURCE_DOES_NOT_EXIST", ("storage_credential_name", "storage_credential_id")),
+        ("metastores", "WORKSPACE_DOES_NOT_EXIST", ("metastore_id", "metastore_name", "ext_loc_url")),
+        ("metastores", "CATALOG_DOES_NOT_EXIST", ("metastore_id", "metastore_name", "ext_loc_url")),
+        ("groups", "WORKSPACE_DOES_NOT_EXIST", ("admin_group_id", "admin_group_name")),
+        ("workspaces", "METASTORE_DOES_NOT_EXIST", ("workspace_id", "workspace_name", "workspace_host")),
+    ],
+)
+def test_databricks_parent_missing_keeps_target_record_and_fails(monkeypatch, api, error_code, kept_keys):
+    state = {
+        key: value
+        for key, value in _FULL_AWS_TEARDOWN_STATE.items()
+        if key not in ("iam_role_name", "iam_role_arn", "bucket_name", "bucket_created", "ext_loc_prefix")
+    }
+    error = _dbx(404, error_code)
+    assert isinstance(error, NotFound)
+    account_client = _TeardownAccountClient()
+    setattr(account_client, api, _DeleteAPI(fail=True, error=error))
+    saved, cleared = _run_teardown(monkeypatch, state, account_client, _TeardownProvider())
+
+    with pytest.raises(SystemExit) as exc:
+        provision_test_env.cmd_teardown()
+
+    assert exc.value.code == 1
+    assert cleared == []
+    for key in kept_keys:
+        assert state[key] == _FULL_AWS_TEARDOWN_STATE[key], key
+        assert saved[-1][key] == _FULL_AWS_TEARDOWN_STATE[key], key
+
+
+@pytest.mark.parametrize(
+    ("arm_code", "dropped"),
+    [("ResourceNotFound", True), ("ResourceGroupNotFound", False), ("SubscriptionNotFound", False)],
+)
+def test_azure_workspace_delete_arm_404_is_target_aware(monkeypatch, arm_code, dropped):
+    state = {
+        "cloud_provider": "azure",
+        "workspace_name": "ws-run404",
+        "account_id": "account",
+        "sp_client_id": "client",
+    }
+
+    class _AzureLikeProvider(_TeardownProvider):
+        account_host = "https://accounts.azuredatabricks.net"
+
+        def teardown_workspace(self, _cfg, _state):
+            raise _arm_http_error(404, arm_code)
+
+    _saved, cleared = _run_teardown(monkeypatch, state, _TeardownAccountClient(), _AzureLikeProvider())
+
+    if dropped:
+        provision_test_env.cmd_teardown()
+        assert cleared == [True]
+        assert "workspace_name" not in state
+    else:
+        with pytest.raises(SystemExit) as exc:
+            provision_test_env.cmd_teardown()
+        assert exc.value.code == 1
+        assert cleared == []
+        assert state["workspace_name"] == "ws-run404"
+
+
+def _azure_workspace_teardown(monkeypatch, get_outcomes):
+    """Drive AzureProvider.teardown_workspace with a scripted ARM DELETE/GET sequence."""
+    import urllib.request
+    from contextlib import contextmanager
+
+    from scripts.cloud_providers import azure_provider
+
+    outcomes = list(get_outcomes)
+    clock = {"now": 0.0}
+
+    @contextmanager
+    def fake_urlopen(req):
+        if req.get_method() == "DELETE":
+            yield SimpleNamespace(read=lambda: b"")
+            return
+        outcome = outcomes.pop(0) if outcomes else {"properties": {"provisioningState": "Deleting"}}
+        if isinstance(outcome, Exception):
+            raise outcome
+        yield SimpleNamespace(read=lambda: json.dumps(outcome).encode())
+
+    def fake_sleep(seconds):
+        clock["now"] += seconds
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(azure_provider.time, "sleep", fake_sleep)
+    monkeypatch.setattr(azure_provider.time, "time", lambda: clock["now"])
+    provider = azure_provider.AzureProvider()
+    monkeypatch.setattr(provider, "_arm_token", lambda _cfg: "token")
+    provider.teardown_workspace(
+        {"AZURE_SUBSCRIPTION_ID": "sub"}, {"workspace_name": "ws", "azure_resource_group": "rg"}
+    )
+
+
+def test_azure_workspace_poll_target_404_means_deleted(monkeypatch):
+    _azure_workspace_teardown(
+        monkeypatch,
+        [{"properties": {"provisioningState": "Deleting"}}, _arm_http_error(404, "ResourceNotFound")],
+    )
+
+
+def test_azure_workspace_poll_resource_group_404_is_not_deleted(monkeypatch):
+    import urllib.error
+
+    with pytest.raises(urllib.error.HTTPError):
+        _azure_workspace_teardown(monkeypatch, [_arm_http_error(404, "ResourceGroupNotFound")])
+
+
+def test_azure_workspace_poll_timeout_is_not_reported_as_deleted(monkeypatch):
+    with pytest.raises(TimeoutError):
+        _azure_workspace_teardown(monkeypatch, [])
+
+
+def test_azure_teardown_storage_keeps_records_when_resource_group_missing(monkeypatch):
+    failures, state = _run_azure_teardown_storage(
+        monkeypatch, _azure_error(404, "ResourceGroupNotFound"), _azure_error(404, "ResourceGroupNotFound")
+    )
+
+    assert len(failures) == 2
+    assert state["azure_access_connector_name"] == "ac-run404"
+    assert state["azure_storage_account_name"] == "sarun404"
+    assert state["azure_resource_group"] == "rg-404"
+
+
+def test_aws_s3_prefix_no_such_bucket_keeps_prefix_record(monkeypatch):
+    """NoSuchBucket names the parent bucket, never proof the prefix was cleaned."""
+    from scripts.cloud_providers import aws_provider
+
+    state = {"bucket_name": "bucket", "ext_loc_prefix": "genie-test-run404", "region": "us-east-1"}
+    monkeypatch.setattr(
+        aws_provider,
+        "_delete_s3_prefix",
+        lambda *args: (_ for _ in ()).throw(_aws_client_error("NoSuchBucket", 404, "bucket missing")),
+    )
+
+    failures = aws_provider.AWSProvider().teardown_storage({}, state)
+
+    assert len(failures) == 1
+    assert failures[0].startswith("S3 prefix s3://bucket/genie-test-run404:")
+    assert state["ext_loc_prefix"] == "genie-test-run404"
+
+
+class _FakeIAM:
+    """botocore-shaped IAM client whose NoSuchEntity names an inline POLICY."""
+
+    def __init__(self):
+        from botocore.exceptions import ClientError
+
+        class NoSuchEntityException(ClientError):
+            pass
+
+        self.exceptions = SimpleNamespace(NoSuchEntityException=NoSuchEntityException)
+        self.deleted_roles = []
+
+    def list_role_policies(self, RoleName):
+        return {"PolicyNames": ["vanished-inline-policy"]}
+
+    def delete_role_policy(self, RoleName, PolicyName):
+        raise self.exceptions.NoSuchEntityException(
+            {"Error": {"Code": "NoSuchEntity", "Message": f"policy {PolicyName} not found"},
+             "ResponseMetadata": {"HTTPStatusCode": 404}},
+            "DeleteRolePolicy",
+        )
+
+    def list_attached_role_policies(self, RoleName):
+        return {"AttachedPolicies": []}
+
+    def delete_role(self, RoleName):
+        self.deleted_roles.append(RoleName)
+
+
+def test_iam_inline_policy_no_such_entity_does_not_skip_role_delete(monkeypatch):
+    from scripts.cloud_providers import aws_provider
+
+    iam = _FakeIAM()
+    monkeypatch.setattr(aws_provider, "_ensure_boto3", lambda: None)
+    monkeypatch.setattr(
+        aws_provider, "_aws_session", lambda *_args: SimpleNamespace(client=lambda _name: iam)
+    )
+
+    aws_provider._delete_iam_role({}, "genie-test-uc-role-run404", "us-east-1")
+
+    assert iam.deleted_roles == ["genie-test-uc-role-run404"]
 
 
 def test_teardown_calls_provider_workspace_delete_when_only_name_is_recorded(monkeypatch):
