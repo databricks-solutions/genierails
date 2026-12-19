@@ -24,6 +24,25 @@ This single command runs the full pipeline in order:
 4. **Teardown** — always runs, even if tests fail, so no cloud resources are left behind
 
 Exit code is non-zero if any phase fails. Teardown is **always** executed.
+On a local shell or CI runner that lets the process finish its signal handler,
+`make test-ci` also tears down after SIGINT/SIGTERM and preserves the signal
+exit code.
+
+> **Cancelled CI runs:** when a hosted CI run is cancelled (e.g. GitHub Actions
+> "Cancel workflow"), the runner sends SIGINT/SIGTERM and then force-kills the
+> process after only a few seconds. Cloud teardown takes minutes, so the
+> in-process teardown may **not** finish and resources can be left behind. Any
+> CI workflow that runs `make test-ci` must therefore also have a separate
+> teardown step that runs on cancellation, for example:
+>
+> ```yaml
+> - name: Teardown test environment
+>   if: always()
+>   run: python shared/scripts/provision_test_env.py teardown
+> ```
+>
+> The repository's own GitHub Actions integration jobs (`.github/workflows/ci.yml`)
+> do not call `make test-ci`; they already end with an `if: always()` teardown step.
 
 Options:
 

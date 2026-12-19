@@ -99,8 +99,10 @@ _shared_path.ensure()
 
 try:
     from .auth_tfvars import write_auth_tfvars
+    from .not_found import is_not_found_error as _is_not_found_error
 except ImportError:  # run directly as scripts/provision_test_env.py
     from scripts.auth_tfvars import write_auth_tfvars
+    from scripts.not_found import is_not_found_error as _is_not_found_error
 
 if TYPE_CHECKING:
     from scripts.cloud_providers.base import CloudProvider
@@ -649,8 +651,28 @@ def _get_cloud_provider(cfg: dict) -> "CloudProvider":
 # State persistence
 # ---------------------------------------------------------------------------
 
+class StateFileError(RuntimeError):
+    pass
+
+
 def _save_state(state: dict) -> None:
-    STATE_FILE.write_text(json.dumps(state, indent=2))
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(state, indent=2)
+    tmp = STATE_FILE.with_name(f".{STATE_FILE.name}.{os.getpid()}.tmp")
+    with open(tmp, "w") as fh:
+        fh.write(data)
+        fh.write("\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, STATE_FILE)
+    try:
+        dir_fd = os.open(STATE_FILE.parent, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 def _load_state() -> dict | None:
@@ -658,8 +680,8 @@ def _load_state() -> dict | None:
         return None
     try:
         return json.loads(STATE_FILE.read_text())
-    except Exception:
-        return None
+    except json.JSONDecodeError as exc:
+        raise StateFileError(f"State file {STATE_FILE} is not valid JSON: {exc}") from exc
 
 
 def _clear_state() -> None:
@@ -756,6 +778,8 @@ def _create_serverless_workspace_rest(
     region: str,
     timeout_s: int = 1200,
     cloud_kwargs: dict | None = None,
+    state: dict | None = None,
+    save_state=None,
 ) -> tuple[int, str]:
     """Create a serverless workspace via REST API and wait until RUNNING.
 
@@ -776,6 +800,11 @@ def _create_serverless_workspace_rest(
 
     ws_data = _account_post(token, f"/api/2.0/accounts/{account_id}/workspaces", payload)
     ws_id = ws_data["workspace_id"]
+    if state is not None:
+        state["workspace_id"] = ws_id
+        state["workspace_name"] = ws_name
+        if save_state:
+            save_state(state)
     print(f"  Workspace ID {ws_id} created — polling for RUNNING state…")
 
     deadline = time.time() + timeout_s
@@ -817,6 +846,8 @@ def _create_workspace_via_account_api(
     client_id: str,
     client_secret: str,
     has_compute_mode: bool,
+    state: dict | None = None,
+    save_state=None,
 ) -> tuple[int, str]:
     """Create a workspace using the Databricks Account API (AWS path)."""
     from databricks.sdk.service.provisioning import PricingTier
@@ -830,18 +861,48 @@ def _create_workspace_via_account_api(
     use_sdk = has_compute_mode and "aws_region" in ws_cloud_kwargs
     if use_sdk:
         from databricks.sdk.service.provisioning import CustomerFacingComputeMode
-        ws_obj = account_client.workspaces.create_and_wait(
-            workspace_name=ws_name,
-            pricing_tier=PricingTier.ENTERPRISE,
-            compute_mode=CustomerFacingComputeMode.SERVERLESS,
-            **ws_cloud_kwargs,
-        )
+        if hasattr(account_client.workspaces, "create"):
+            ws_obj = account_client.workspaces.create(
+                workspace_name=ws_name,
+                pricing_tier=PricingTier.ENTERPRISE,
+                compute_mode=CustomerFacingComputeMode.SERVERLESS,
+                **ws_cloud_kwargs,
+            )
+            ws_id = getattr(ws_obj, "workspace_id", None)
+            if ws_id is not None and state is not None:
+                state["workspace_id"] = ws_id
+                state["workspace_name"] = ws_name
+                if save_state:
+                    save_state(state)
+            if hasattr(account_client.workspaces, "wait_get_workspace_running"):
+                ws_obj = account_client.workspaces.wait_get_workspace_running(workspace_id=ws_id)
+            else:
+                deadline = time.time() + 1200
+                while time.time() < deadline:
+                    time.sleep(30)
+                    current = account_client.workspaces.get(workspace_id=ws_id)
+                    status = str(getattr(current, "workspace_status", "") or "").upper()
+                    if status == "RUNNING":
+                        ws_obj = current
+                        break
+                    if status in ("FAILED", "BANNED", "CANCELLED"):
+                        msg = getattr(current, "workspace_status_message", "")
+                        raise RuntimeError(f"Workspace creation failed: {status} — {msg}")
+                else:
+                    raise TimeoutError("Workspace did not reach RUNNING within 20 minutes")
+        else:
+            ws_obj = account_client.workspaces.create_and_wait(
+                workspace_name=ws_name,
+                pricing_tier=PricingTier.ENTERPRISE,
+                compute_mode=CustomerFacingComputeMode.SERVERLESS,
+                **ws_cloud_kwargs,
+            )
         ws_id = ws_obj.workspace_id
         ws_host = _workspace_host(ws_obj)
     else:
         ws_id, ws_host = _create_serverless_workspace_rest(
             account_id, client_id, client_secret, ws_name, region,
-            cloud_kwargs=ws_cloud_kwargs,
+            cloud_kwargs=ws_cloud_kwargs, state=state, save_state=save_state,
         )
     return ws_id, ws_host
 
@@ -937,6 +998,29 @@ def _teardown_aws_serverless_budget_policy(account_client, state: dict) -> None:
         )
 
 
+def _aws_serverless_budget_policy_confirmed_gone(account_client, state: dict) -> bool:
+    """True only if an account-level GET proves the recorded policy is gone.
+
+    The DELETE needs the workspace context header, so its not-found errors
+    (e.g. WORKSPACE_DOES_NOT_EXIST / RESOURCE_DOES_NOT_EXIST when that
+    workspace is gone or wrong) can describe the CONTEXT, not the policy.
+    This GET is sent without X-Databricks-Org-Id: its only addressed resource
+    is the policy itself.  Any other outcome — the policy is returned, or the
+    GET fails for another reason — means "not proven gone".
+    """
+    policy_id = state.get("serverless_budget_policy_id")
+    if not policy_id:
+        return False
+    account_id = account_client.config.account_id
+    try:
+        account_client.api_client.do(
+            "GET", f"/api/2.1/accounts/{account_id}/budget-policies/{policy_id}",
+        )
+    except Exception as exc:
+        return _is_not_found_error(exc, target="databricks_budget_policy_account_get")
+    return False
+
+
 def _serverless_usage_policy_tfvar(state: dict) -> str:
     """Render the AWS-only policy handoff consumed by classification bootstrap."""
     policy_id = state.get("serverless_budget_policy_id")
@@ -961,7 +1045,12 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
     region = provider.get_region(cfg)
 
     # Check if already provisioned
-    existing = _load_state()
+    try:
+        existing = _load_state()
+    except StateFileError as exc:
+        _err(str(exc))
+        _err("Refusing to overwrite a possibly live test environment. Fix or remove the state file manually.")
+        sys.exit(1)
     if existing:
         if force:
             _warn("Existing environment found — tearing it down before re-provisioning (--force).")
@@ -990,13 +1079,40 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
         print("\n  [DRY RUN] No resources will be created.")
         return
 
+    # Shared mutable state dict — saved incrementally after each step so
+    # that a crash mid-way still leaves enough info for teardown.
+    state: dict = {
+        "run_id":          run_id,
+        "cloud_provider":  cfg.get("CLOUD_PROVIDER", _default_cloud).lower(),
+        "workspace_name":  ws_name,
+        "workspace_id":    None,
+        "workspace_host":  None,
+        "metastore_name":  ms_name,
+        "metastore_id":    None,
+        "ext_loc_url":     None,
+        "region":          region,
+        "account_id":        account_id,
+        "sp_client_id":      client_id,
+        "sp_scim_id":        None,
+        "admin_group_name":  None,
+        "admin_group_id":    None,
+        "written_auth_envs": [],
+        "provisioned_at":    time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    _save_state(state)
+
     # ------------------------------------------------------------------
     # Step 0: Create cloud storage resources (S3 bucket + IAM role for AWS,
     # ADLS container + Access Connector for Azure, etc.).
     # The provider handles all cloud-specific resource creation.
     # ------------------------------------------------------------------
-    storage_result = provider.setup_storage(cfg, run_id, region, account_id)
+    storage_result = provider.setup_storage(
+        cfg, run_id, region, account_id, state=state, save_state=_save_state
+    )
     ext_loc_url = provider.storage_url_for_ext_location(storage_result, run_id)
+    state["ext_loc_url"] = ext_loc_url
+    state.update(provider.state_extras(storage_result))
+    _save_state(state)
 
     # ------------------------------------------------------------------
     # compute_mode=SERVERLESS needs CustomerFacingComputeMode (databricks-sdk
@@ -1046,11 +1162,15 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
             _warn("Could not find SP by client_id in account.")
     except Exception as exc:
         _warn(f"SP lookup failed: {exc}")
+    state["sp_scim_id"] = sp_scim_id
+    _save_state(state)
 
     # ------------------------------------------------------------------
     # Step 2: Create admin group and add SP as a member
     # ------------------------------------------------------------------
     group_name = f"genie-test-admins-{run_id}"
+    state["admin_group_name"] = group_name
+    _save_state(state)
     _step(f"Creating admin group: {group_name}")
     group_id: str | None = None
     try:
@@ -1061,28 +1181,8 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
     except Exception as exc:
         _warn(f"Could not create admin group: {exc}")
         _warn("Will fall back to assigning the SP directly.")
-
-    # Shared mutable state dict — saved incrementally after each step so
-    # that a crash mid-way still leaves enough info for teardown.
-    state: dict = {
-        "run_id":          run_id,
-        "cloud_provider":  cfg.get("CLOUD_PROVIDER", _default_cloud).lower(),
-        "workspace_name":  ws_name,
-        "workspace_id":    None,
-        "workspace_host":  None,
-        "metastore_name":  ms_name,
-        "metastore_id":    None,
-        "ext_loc_url":     ext_loc_url,
-        "region":          region,
-        "account_id":        account_id,
-        "sp_client_id":      client_id,
-        "sp_scim_id":        sp_scim_id,
-        "admin_group_name":  group_name,
-        "admin_group_id":    group_id,
-        "written_auth_envs": [],
-        "provisioned_at":    time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        **provider.state_extras(storage_result),
-    }
+    state["admin_group_id"] = group_id
+    _save_state(state)
 
     # ------------------------------------------------------------------
     # Step 2: Create serverless workspace (fire and wait)
@@ -1095,12 +1195,12 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
         except NotImplementedError:
             ws_id, ws_host = _create_workspace_via_account_api(
                 a, provider, ws_name, region, account_id, client_id, client_secret,
-                _has_compute_mode,
+                _has_compute_mode, state=state, save_state=_save_state,
             )
     else:
         ws_id, ws_host = _create_workspace_via_account_api(
             a, provider, ws_name, region, account_id, client_id, client_secret,
-            _has_compute_mode,
+            _has_compute_mode, state=state, save_state=_save_state,
         )
 
     state["workspace_id"]   = ws_id
@@ -1130,7 +1230,12 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
         _err(f"Metastore creation failed: {exc}")
         _err("Cleaning up already-created resources to prevent orphans...")
         try:
-            provider.teardown_storage(cfg, state)
+            failures = provider.teardown_storage(cfg, state)
+            _save_state(state)
+            if failures:
+                _warn("Storage cleanup after metastore failure had errors:")
+                for failure in failures:
+                    _warn(f"  - {failure}")
         except Exception:
             pass
         ws_id_cleanup = state.get("workspace_id")
@@ -1140,12 +1245,19 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
                     provider.teardown_workspace(cfg, state)
                 else:
                     a.workspaces.delete(workspace_id=int(ws_id_cleanup))
+                state.pop("workspace_id", None)
+                state.pop("workspace_name", None)
+                state.pop("workspace_host", None)
+                _save_state(state)
             except Exception:
                 pass
         grp_id_cleanup = state.get("admin_group_id")
         if grp_id_cleanup:
             try:
                 a.groups.delete(id=grp_id_cleanup)
+                state.pop("admin_group_id", None)
+                state.pop("admin_group_name", None)
+                _save_state(state)
             except Exception:
                 pass
         raise
@@ -1162,6 +1274,10 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
     # ------------------------------------------------------------------
     credential_result = provider.register_storage_credential(a, ms_id, storage_result)
     storage_cred_id = credential_result.credential_id
+    if storage_cred_id:
+        state["storage_credential_id"] = storage_cred_id
+        state["storage_credential_name"] = storage_result.credential_name
+        _save_state(state)
 
     # ------------------------------------------------------------------
     # Step 3d: Perform any post-credential-registration steps.
@@ -1446,18 +1562,24 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
 def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
     _banner("Tear Down Integration-Test Environment")
 
-    state = _load_state()
+    try:
+        state = _load_state()
+    except StateFileError as exc:
+        _err(str(exc))
+        _err("Refusing to ignore a corrupted state file; resources may still exist.")
+        sys.exit(1)
     if not state:
         _warn("No provisioned environment found (state file missing).")
         _warn("Nothing to tear down.")
         return
 
-    ws_id  = state["workspace_id"]
-    ms_id  = state["metastore_id"]
-    ws_name = state["workspace_name"]
-    ms_name = state["metastore_name"]
-    account_id    = state["account_id"]
-    client_id     = state["sp_client_id"]
+    ws_id  = state.get("workspace_id")
+    ms_id  = state.get("metastore_id")
+    ws_name = state.get("workspace_name")
+    ms_name = state.get("metastore_name")
+    account_id    = state.get("account_id")
+    client_id     = state.get("sp_client_id")
+    failures: list[str] = []
 
     print(f"\n  Workspace  : {ws_name} ({ws_id})")
     print(f"  Metastore  : {ms_name} ({ms_id})")
@@ -1512,35 +1634,94 @@ def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
         try:
             _teardown_aws_serverless_budget_policy(a, state)
             _ok("Serverless usage policy deleted")
+            state.pop("serverless_budget_policy_id", None)
+            state.pop("serverless_budget_policy_name", None)
+            _save_state(state)
         except Exception as exc:
-            _warn(f"Could not delete serverless usage policy {policy_id}: {exc}")
+            # Never classify the DELETE error itself: it ran under the workspace
+            # context, so a not-found may name that context, not the policy.
+            if _aws_serverless_budget_policy_confirmed_gone(a, state):
+                _ok(f"Serverless usage policy already absent ({policy_id})")
+                state.pop("serverless_budget_policy_id", None)
+                state.pop("serverless_budget_policy_name", None)
+                _save_state(state)
+            else:
+                failures.append(f"Serverless usage policy {policy_id}: {exc}")
+                _warn(f"Could not delete serverless usage policy {policy_id}: {exc}")
+
+    # ------------------------------------------------------------------
+    # Step 0b: Delete the storage credential explicitly before deleting the
+    # metastore. Metastore deletion may also cascade this resource, but an
+    # explicit delete makes credential failures visible and retryable.
+    # ------------------------------------------------------------------
+    storage_credential_name = state.get("storage_credential_name")
+    if storage_credential_name and ms_id:
+        _step(f"Deleting storage credential: {storage_credential_name}")
+        try:
+            a.storage_credentials.delete(
+                metastore_id=str(ms_id),
+                storage_credential_name=str(storage_credential_name),
+                force=True,
+            )
+            _ok(f"Storage credential deleted ({storage_credential_name})")
+            state.pop("storage_credential_name", None)
+            state.pop("storage_credential_id", None)
+            _save_state(state)
+        except Exception as exc:
+            if _is_not_found_error(exc, target="databricks_storage_credential"):
+                _ok(f"Storage credential already absent ({storage_credential_name})")
+                state.pop("storage_credential_name", None)
+                state.pop("storage_credential_id", None)
+                _save_state(state)
+            else:
+                failures.append(f"Storage credential {storage_credential_name}: {exc}")
+                _warn(f"Could not delete storage credential {storage_credential_name}: {exc}")
 
     # ------------------------------------------------------------------
     # Step 1: Delete cloud storage resources (IAM role + S3 for AWS,
     # Access Connector + Storage Account for Azure, etc.)
     # ------------------------------------------------------------------
-    provider.teardown_storage(env_cfg, state)
+    failures.extend(provider.teardown_storage(env_cfg, state))
+    _save_state(state)
 
     # ------------------------------------------------------------------
     # Step 1: Unassign metastore from workspace (required before deletion)
     # ------------------------------------------------------------------
-    _step("Unassigning metastore from workspace")
-    try:
-        a.metastore_assignments.delete(workspace_id=ws_id, metastore_id=ms_id)
-        _ok("Metastore unassigned")
-    except Exception as exc:
-        _warn(f"Could not unassign metastore (may already be unassigned): {exc}")
+    if ws_id and ms_id:
+        _step("Unassigning metastore from workspace")
+        try:
+            a.metastore_assignments.delete(workspace_id=ws_id, metastore_id=ms_id)
+            _ok("Metastore unassigned")
+        except Exception as exc:
+            _warn(f"Could not unassign metastore (may already be unassigned): {exc}")
+    else:
+        _step("No workspace/metastore assignment in state — skipping unassign")
 
     # ------------------------------------------------------------------
     # Step 2: Delete metastore (force=True deletes all catalogs + policies)
     # ------------------------------------------------------------------
-    _step(f"Deleting metastore: {ms_name}")
-    try:
-        a.metastores.delete(metastore_id=ms_id, force=True)
-        _ok(f"Metastore deleted (all catalogs, schemas, policies removed)")
-    except Exception as exc:
-        _warn(f"Could not delete metastore: {exc}")
-        _warn("You may need to delete it manually in the Account Console.")
+    if ms_id:
+        _step(f"Deleting metastore: {ms_name}")
+        try:
+            a.metastores.delete(metastore_id=ms_id, force=True)
+            _ok(f"Metastore deleted (all catalogs, schemas, policies removed)")
+            state.pop("metastore_id", None)
+            state.pop("metastore_name", None)
+            state.pop("ext_loc_url", None)
+            _save_state(state)
+        except Exception as exc:
+            if _is_not_found_error(exc, target="databricks_metastore"):
+                _ok(f"Metastore already absent ({ms_name})")
+                state.pop("metastore_id", None)
+                state.pop("metastore_name", None)
+                state.pop("ext_loc_url", None)
+                _save_state(state)
+            else:
+                failures.append(f"Metastore {ms_name}: {exc}")
+                _warn(f"Could not delete metastore: {exc}")
+                _warn("You may need to delete it manually in the Account Console.")
+    else:
+        _step("No metastore in state — skipping metastore deletion")
 
     # ------------------------------------------------------------------
     # Step 3: Delete admin group
@@ -1552,24 +1733,65 @@ def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
         try:
             a.groups.delete(id=group_id)
             _ok(f"Admin group deleted ({group_name})")
+            state.pop("admin_group_id", None)
+            state.pop("admin_group_name", None)
+            _save_state(state)
         except Exception as exc:
-            _warn(f"Could not delete admin group: {exc}")
+            if _is_not_found_error(exc, target="databricks_group"):
+                _ok(f"Admin group already absent ({group_name})")
+                state.pop("admin_group_id", None)
+                state.pop("admin_group_name", None)
+                _save_state(state)
+            else:
+                failures.append(f"Admin group {group_name}: {exc}")
+                _warn(f"Could not delete admin group: {exc}")
     else:
         _step("No admin group in state — skipping group deletion")
 
     # ------------------------------------------------------------------
     # Step 4: Delete workspace
     # ------------------------------------------------------------------
-    if hasattr(provider, 'teardown_workspace') and callable(getattr(provider, 'teardown_workspace', None)):
-        provider.teardown_workspace(env_cfg, state)
+    provider_teardown_workspace = hasattr(provider, 'teardown_workspace') and callable(getattr(provider, 'teardown_workspace', None))
+    if ws_id or (provider_teardown_workspace and ws_name):
+        if hasattr(provider, 'teardown_workspace') and callable(getattr(provider, 'teardown_workspace', None)):
+            try:
+                provider.teardown_workspace(env_cfg, state)
+                state.pop("workspace_id", None)
+                state.pop("workspace_name", None)
+                state.pop("workspace_host", None)
+                _save_state(state)
+            except Exception as exc:
+                if _is_not_found_error(exc, target="databricks_workspace"):
+                    _ok(f"Workspace already absent ({ws_name})")
+                    state.pop("workspace_id", None)
+                    state.pop("workspace_name", None)
+                    state.pop("workspace_host", None)
+                    _save_state(state)
+                else:
+                    failures.append(f"Workspace {ws_name}: {exc}")
+                    _warn(f"Could not delete workspace: {exc}")
+        else:
+            _step(f"Deleting workspace: {ws_name}")
+            try:
+                a.workspaces.delete(workspace_id=int(ws_id))
+                _ok(f"Workspace deleted")
+                state.pop("workspace_id", None)
+                state.pop("workspace_name", None)
+                state.pop("workspace_host", None)
+                _save_state(state)
+            except Exception as exc:
+                if _is_not_found_error(exc, target="databricks_workspace"):
+                    _ok(f"Workspace already absent ({ws_name})")
+                    state.pop("workspace_id", None)
+                    state.pop("workspace_name", None)
+                    state.pop("workspace_host", None)
+                    _save_state(state)
+                else:
+                    failures.append(f"Workspace {ws_name}: {exc}")
+                    _warn(f"Could not delete workspace: {exc}")
+                    _warn("You may need to delete it manually in the Account Console.")
     else:
-        _step(f"Deleting workspace: {ws_name}")
-        try:
-            a.workspaces.delete(workspace_id=int(ws_id))
-            _ok(f"Workspace deleted")
-        except Exception as exc:
-            _warn(f"Could not delete workspace: {exc}")
-            _warn("You may need to delete it manually in the Account Console.")
+        _step("No workspace in state — skipping workspace deletion")
 
     # ------------------------------------------------------------------
     # Step 5: Remove the entire envs/test/ directory
@@ -1578,8 +1800,23 @@ def cmd_teardown(dry_run: bool = False, env_file: Path | None = None) -> None:
     test_envs = Path(state.get("test_envs_dir", str(TEST_ENVS_DIR)))
     if test_envs.exists():
         import shutil as _shutil
-        _shutil.rmtree(test_envs)
-        _ok(f"Removed {_display_path(test_envs)}")
+        try:
+            _shutil.rmtree(test_envs)
+            _ok(f"Removed {_display_path(test_envs)}")
+            state.pop("test_envs_dir", None)
+            state.pop("written_auth_envs", None)
+            _save_state(state)
+        except Exception as exc:
+            failures.append(f"Test envs directory {test_envs}: {exc}")
+            _warn(f"Could not remove {_display_path(test_envs)}: {exc}")
+
+    if failures:
+        _save_state(state)
+        _err("Teardown completed with errors; remaining resources stay recorded for retry:")
+        for failure in failures:
+            _err(f"  - {failure}")
+        _err(f"State kept at {_display_path(STATE_FILE)}")
+        sys.exit(1)
 
     # ------------------------------------------------------------------
     # Step 6: Clear state

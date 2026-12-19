@@ -424,8 +424,8 @@ override _MAKE_UNSAFE_ERROR_FLAGS := $(strip $(filter --ignore-errors --keep-goi
 override _MAKE_EFFECTIVE_GOALS := $(or $(MAKECMDGOALS),help)
 override _MAKE_IGNORE_ERRORS_ALLOWED_GOALS := help check status next validate $(if $(filter 1,$(OFFLINE)),evidence)
 override _MAKE_IGNORE_ERRORS_REFUSED_GOALS := $(filter-out $(_MAKE_IGNORE_ERRORS_ALLOWED_GOALS),$(_MAKE_EFFECTIVE_GOALS))
-override _MAKE_INHERITED_READONLY_ERROR_FLAGS := $(if $(filter 0,$(MAKELEVEL)),,$(GENIERAILS_READONLY_ERROR_FLAGS))
-override _MAKE_FORGED_READONLY_ERROR_FLAGS := $(if $(and $(filter 0,$(MAKELEVEL)),$(_MAKE_UNSAFE_ERROR_FLAGS),$(_MAKE_IGNORE_ERRORS_REFUSED_GOALS)),$(strip $(findstring command line,$(origin GENIERAILS_READONLY_ERROR_FLAGS)) $(filter environment,$(origin GENIERAILS_READONLY_ERROR_FLAGS))))
+override _MAKE_INHERITED_READONLY_ERROR_FLAGS := $(if $(filter 0,$(MAKELEVEL)),,$(or $(GENIERAILS_READONLY_ERROR_FLAGS),1))
+override _MAKE_FORGED_READONLY_ERROR_FLAGS := $(if $(and $(filter 0,$(MAKELEVEL)),$(_MAKE_UNSAFE_ERROR_FLAGS),$(_MAKE_IGNORE_ERRORS_REFUSED_GOALS),$(strip $(GENIERAILS_READONLY_ERROR_FLAGS))),$(strip $(findstring command line,$(origin GENIERAILS_READONLY_ERROR_FLAGS)) $(filter environment,$(origin GENIERAILS_READONLY_ERROR_FLAGS))))
 ifneq ($(_MAKE_FORGED_READONLY_ERROR_FLAGS),)
 $(error GENIERAILS_READONLY_ERROR_FLAGS is internal and cannot be set on the command line or environment)
 endif
@@ -476,11 +476,13 @@ migrate-state-dir: _guard-not-ci-apply ## Move local state and records to GENIER
 # business_access_enabled is deprecated and ignored (business access is granted
 # whenever the coverage check passes). One warning line per run, whether it
 # is set in env.auto.tfvars, in APPLY_FLAGS (-var), or as TF_VAR_; never fails.
-# The guard reads the caller's original APPLY_FLAGS: the outermost make sets
-# GENIERAILS_APPLY_FLAGS once and nested makes inherit it from the environment,
-# so release, rehearse and maintain clearing APPLY_FLAGS for their nested
-# apply (which still gets empty flags) doesn't hide the setting.
-GENIERAILS_APPLY_FLAGS ?= $(APPLY_FLAGS)
+# The guard reads the caller's original APPLY_FLAGS: the outermost make exports
+# GENIERAILS_APPLY_FLAGS and nested makes inherit it from the environment, so
+# release, rehearse and maintain clearing APPLY_FLAGS for their nested apply
+# (which still gets empty flags) doesn't hide the setting. A parent make running
+# tests may also export this variable as empty before pytest starts spawning
+# fresh make commands; in that case recompute it from the current APPLY_FLAGS.
+override GENIERAILS_APPLY_FLAGS := $(if $(strip $(GENIERAILS_APPLY_FLAGS)),$(GENIERAILS_APPLY_FLAGS),$(APPLY_FLAGS))
 export GENIERAILS_APPLY_FLAGS
 _guard-workspace-config:
 	@$(_COVERAGE_GATE) warn-retired-flag --env-file "$(ENV_DIR)/env.auto.tfvars" --label "$(_SETUP_ENV_REL)/env.auto.tfvars" || true
@@ -2978,6 +2980,9 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	@#
 	@# Example (GitHub Actions):
 	@#   - run: make test-ci ACCOUNT_ADMIN_ENV=$${{ secrets.ADMIN_ENV_FILE }}
+	@# A cancelled CI run is force-killed seconds after SIGTERM, so the teardown
+	@# below may not finish; also add an `if: always()` step that runs
+	@# provision_test_env.py teardown (see shared/docs/integration-testing.md).
 	@set -e; \
 	echo ""; \
 	echo "╔══════════════════════════════════════════════════════════════╗"; \
@@ -2993,27 +2998,69 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	}; \
 	echo ""; \
 	echo "── Phase 2: Provision fresh integration-test environment"; \
-	CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) provision --force --env-file "$(ACCOUNT_ADMIN_ENV)"; \
-	PROVISION_EXIT=$$?; \
+	TEARDOWN_STARTED=0; \
+	_cleanup_on_signal() { \
+		_sig="$$1"; \
+		_code="$$2"; \
+		echo ""; \
+		echo "  Received SIG$$_sig — running teardown before exit."; \
+		if [ "$$TEARDOWN_STARTED" -eq 0 ]; then \
+			TEARDOWN_STARTED=1; \
+			if CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; then \
+				:; \
+			else \
+				echo "  ERROR: Teardown after SIG$$_sig failed."; \
+			fi; \
+		fi; \
+		exit "$$_code"; \
+	}; \
+	trap '_cleanup_on_signal INT 130' INT; \
+	trap '_cleanup_on_signal TERM 143' TERM; \
+	if CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) provision --force --env-file "$(ACCOUNT_ADMIN_ENV)"; then \
+		PROVISION_EXIT=0; \
+	else \
+		PROVISION_EXIT=$$?; \
+	fi; \
 	if [ "$$PROVISION_EXIT" -ne 0 ]; then \
 		echo ""; \
-		echo "  ERROR: Provisioning failed (exit $$PROVISION_EXIT)."; \
+		echo "  ERROR: Provisioning failed (exit $$PROVISION_EXIT). Running teardown in case provisioning partially succeeded."; \
+		TEARDOWN_STARTED=1; \
+		if CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; then \
+			TEARDOWN_EXIT=0; \
+		else \
+			TEARDOWN_EXIT=$$?; \
+		fi; \
+		if [ "$$TEARDOWN_EXIT" -ne 0 ]; then \
+			echo "  ERROR: Teardown after failed provisioning also failed (exit $$TEARDOWN_EXIT)."; \
+		fi; \
 		exit $$PROVISION_EXIT; \
 	fi; \
 	echo ""; \
 	echo "── Phase 3: Integration Tests"; \
 	ITEST_SCENARIO="$(if $(SCENARIO),$(SCENARIO),all)"; \
-	cd "$(CLOUD_ROOT)" && $(_ITEST_RUNNER) \
+	if cd "$(CLOUD_ROOT)" && $(_ITEST_RUNNER) \
 		--scenario "$$ITEST_SCENARIO" \
 		--auth-file "$(_ITEST_AUTH)" \
-		$(_ITEST_WH_FLAG) $(_ITEST_KD_FLAG) $(_ITEST_FF_FLAG); \
-	TEST_EXIT=$$?; \
+		$(_ITEST_WH_FLAG) $(_ITEST_KD_FLAG) $(_ITEST_FF_FLAG); then \
+		TEST_EXIT=0; \
+	else \
+		TEST_EXIT=$$?; \
+	fi; \
 	echo ""; \
 	echo "── Phase 4: Teardown (always runs)"; \
-	CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; \
-	TEARDOWN_EXIT=$$?; \
+	trap - INT TERM; \
+	TEARDOWN_STARTED=1; \
+	if CLOUD_PROVIDER=$(CLOUD) $(_PROVISION) teardown --env-file "$(ACCOUNT_ADMIN_ENV)"; then \
+		TEARDOWN_EXIT=0; \
+	else \
+		TEARDOWN_EXIT=$$?; \
+	fi; \
 	echo ""; \
 	if [ "$$TEST_EXIT" -ne 0 ]; then \
+		if [ "$$TEARDOWN_EXIT" -ne 0 ]; then \
+			echo "  WARNING: Teardown completed with errors (exit $$TEARDOWN_EXIT)."; \
+			echo "  Check cloud resources manually."; \
+		fi; \
 		echo "╔══════════════════════════════════════════════════════════════╗"; \
 		echo "║              CI Pipeline FAILED (integration tests)          ║"; \
 		echo "╚══════════════════════════════════════════════════════════════╝"; \
@@ -3022,6 +3069,7 @@ test-ci: _guard-not-ci-apply _guard-account-admin-env ## Full CI pipeline: unit 
 	if [ "$$TEARDOWN_EXIT" -ne 0 ]; then \
 		echo "  WARNING: Teardown completed with errors (exit $$TEARDOWN_EXIT)."; \
 		echo "  Check cloud resources manually."; \
+		exit $$TEARDOWN_EXIT; \
 	fi; \
 	echo "╔══════════════════════════════════════════════════════════════╗"; \
 	echo "║              CI Pipeline PASSED                              ║"; \

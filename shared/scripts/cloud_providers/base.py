@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Any
 
 
@@ -57,7 +58,15 @@ class CloudProvider(ABC):
         ...
 
     @abstractmethod
-    def setup_storage(self, cfg: dict[str, str], run_id: str, region: str, account_id: str) -> StorageResult:
+    def setup_storage(
+        self,
+        cfg: dict[str, str],
+        run_id: str,
+        region: str,
+        account_id: str,
+        state: dict | None = None,
+        save_state: Callable[[dict], None] | None = None,
+    ) -> StorageResult:
         """Create cloud storage resources (bucket/container, IAM role/access connector).
 
         Returns a StorageResult with all identifiers needed for credential registration
@@ -96,10 +105,11 @@ class CloudProvider(ABC):
         ...
 
     @abstractmethod
-    def teardown_storage(self, cfg: dict[str, str], state: dict) -> None:
+    def teardown_storage(self, cfg: dict[str, str], state: dict) -> list[str]:
         """Delete all cloud storage resources created by setup_storage().
 
         The state dict contains the fields saved during provisioning.
+        Returns user-facing failure messages for resources that remain.
         """
         ...
 
