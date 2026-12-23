@@ -701,14 +701,23 @@ init-env: _bootstrap ## Prepare env directories and default config files
 # here and are filtered out; every other line (errors included) and the exit
 # status pass through. An agent configured only by ID has its tables discovered
 # first (read-only Genie API, no model call), so the scan covers them.
+#
+# make generate MODE=genie writes no masking_functions.sql, and this runs right
+# after it. terraform import walks the whole configuration (no -target), so it
+# would fail on filesha256 of that missing file; only while the file is missing,
+# the import alone reads /dev/null in its place. Nothing is written or replaced
+# (an existing file is always the one read), the targeted apply below never
+# reads it, and every other plan/apply still fails on a missing file.
 enable-classification: _guard-not-ci-apply _guarded-bootstrap _guard-workspace-target ## Optional scripted way to turn on UC Data Classification; review detections in the UI
 	@python3 "$(SHARED_ROOT)/scripts/validate_classification_config.py" "$(ENV_DIR)/env.auto.tfvars"
 	@python3 "$(SHARED_ROOT)/scripts/discover_agent_tables.py" "$(ENV_DIR)"
 	@existing_catalogs="$$(python3 "$(SHARED_ROOT)/scripts/prepare_classification_config.py" "$(ENV_DIR)")" || exit 1; \
+	masking_sql_stand_in=; \
+	if [ ! -e "$(ENV_DIR)/$(DATA_ACCESS_SUBDIR)/masking_functions.sql" ]; then masking_sql_stand_in=-var=masking_sql_file=/dev/null; fi; \
 	for catalog in $$existing_catalogs; do \
 		address='module.data_access.databricks_data_classification_catalog_config.classification["'"$$catalog"'"]'; \
 		if ! LAYER_ENV_DIR="$(ENV_DIR)/$(DATA_ACCESS_SUBDIR)" "$(ROOT_RUNNER)" data_access "$(ENV)" state-list 2>/dev/null | grep -qF "$$address"; then \
-			LAYER_ENV_DIR="$(ENV_DIR)/$(DATA_ACCESS_SUBDIR)" "$(ROOT_RUNNER)" data_access "$(ENV)" import "$$address" "catalogs/$$catalog/config"; \
+			LAYER_ENV_DIR="$(ENV_DIR)/$(DATA_ACCESS_SUBDIR)" "$(ROOT_RUNNER)" data_access "$(ENV)" import $$masking_sql_stand_in "$$address" "catalogs/$$catalog/config"; \
 		fi; \
 	done
 	@echo "=== Enable UC Data Classification ($(ENV)) ==="
