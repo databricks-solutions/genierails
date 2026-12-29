@@ -27,12 +27,12 @@ def _forbidden(name):
 
 def _run_main(
     monkeypatch, tmp_path, capsys, *, args, state=_NO_STATE,
-    envs_env=None, cloud="aws", allow_warehouse_resolution=False,
+    envs_env=None, cloud="aws", allow_warehouse_resolution=False, state_file=None,
 ):
     """Run main with SDK/destructive tripwires; SCENARIOS stubs are (description, callable)."""
     import databricks.sdk
 
-    state_file = tmp_path / f".test_env_state.{cloud}.json"
+    state_file = state_file or tmp_path / f".test_env_state.{cloud}.json"
     if state is not _NO_STATE:
         state_file.write_text(json.dumps(state))
     monkeypatch.setattr(runner, "PROVISION_STATE_FILE", state_file)
@@ -284,3 +284,104 @@ def test_copy_auth_writes_owner_only_from_loose_source(tmp_path, monkeypatch):
 
     assert destination.read_text() == source.read_text()
     assert stat.S_IMODE(destination.stat().st_mode) == 0o600
+
+
+# ── Where the provisioned state lives (never under shared/) ──────────────────
+
+SHARED = Path(__file__).resolve().parents[1]
+REPO = SHARED.parent
+
+
+def _default_paths(**env):
+    """Each runner's default state path, from a fresh interpreter (no _PARALLEL_STATE_FILE unless given)."""
+    import os
+
+    child_env = {k: v for k, v in os.environ.items() if k not in ("_PARALLEL_STATE_FILE", "_PARALLEL_SUITE_ID")}
+    child_env.update(env)
+    code = ("from scripts import run_integration_tests as r, provision_test_env as p\n"
+            "print(r.PROVISION_STATE_FILE); print(p.STATE_FILE)")
+    out = subprocess.run([sys.executable, "-c", code], cwd=SHARED, env=child_env,
+                         capture_output=True, text=True, check=True).stdout.split()
+    return [Path(line) for line in out[-2:]]
+
+
+def test_default_provision_state_file_is_not_under_shared():
+    runner_default, provision_default = _default_paths(CLOUD_PROVIDER="aws")
+    # release_gate.py's clean check refuses any ignored non-cache file under shared/,
+    # so a state file there made make rehearse and make release-plan refuse.
+    for path in (runner_default, provision_default):
+        assert not path.resolve().is_relative_to(SHARED.resolve()), path
+    assert runner_default == provision_default == REPO / ".genierails-state" / "test_env_state.aws.json"
+    if (REPO / ".git").exists():
+        ignored = subprocess.run(["git", "-C", str(REPO), "check-ignore", "-q", "--no-index",
+                                  str(runner_default.relative_to(REPO))])
+        assert ignored.returncode == 0, "the root .gitignore must ignore the provisioned state"
+
+
+def test_parallel_state_file_override_still_wins(tmp_path):
+    override = tmp_path / ".test_env_state.aws.suite.quickstart.json"
+    assert _default_paths(_PARALLEL_STATE_FILE=str(override)) == [override, override]
+
+
+def _legacy_layout(monkeypatch, tmp_path):
+    from scripts import integration_state
+
+    state_dir, legacy_dir = tmp_path / "repo" / ".genierails-state", tmp_path / "repo" / "shared" / "scripts"
+    legacy_dir.mkdir(parents=True)
+    monkeypatch.setattr(integration_state, "STATE_DIR", state_dir)
+    monkeypatch.setattr(integration_state, "LEGACY_DIR", legacy_dir)
+    return integration_state.state_file("aws"), legacy_dir / ".test_env_state.aws.json"
+
+
+def test_an_old_location_state_file_is_moved_and_used(tmp_path, monkeypatch, capsys):
+    new, legacy = _legacy_layout(monkeypatch, tmp_path)
+    envs = tmp_path / "test-envs"
+    (envs / "dev").mkdir(parents=True)
+    (envs / "dev" / "auth.auto.tfvars").write_text("# test auth\n")
+    legacy.write_text(json.dumps({"test_envs_dir": str(envs), "run_id": "abcdef123"}))
+    legacy.chmod(0o600)
+    seen = []
+    monkeypatch.setitem(runner.SCENARIOS, "quickstart", ("test", lambda *a, **k: seen.append(runner.ENVS_DIR)))
+
+    captured = _run_main(monkeypatch, tmp_path, capsys, args=["--scenario", "quickstart"],
+                         state_file=new, allow_warehouse_resolution=True)
+
+    assert not legacy.exists() and stat.S_IMODE(new.stat().st_mode) == 0o600
+    assert json.loads(new.read_text())["run_id"] == "abcdef123"
+    assert seen == [envs.resolve()]
+    assert f"state={new.resolve()} source=provisioned state" in captured.out
+    assert f"moved integration-test state {legacy} -> {new}" in captured.err
+
+
+def test_old_and_new_state_files_refuse_before_anything_runs(tmp_path, monkeypatch, capsys):
+    new, legacy = _legacy_layout(monkeypatch, tmp_path)
+    legacy.write_text('{"run_id": "old000"}')
+    new.parent.mkdir()
+    new.write_text('{"run_id": "new000"}')
+
+    with pytest.raises(SystemExit) as exc:
+        _run_main(monkeypatch, tmp_path, capsys, args=["--scenario", "quickstart"], state_file=new)
+
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "two integration-test state files exist" in err and str(legacy) in err and str(new) in err
+    assert legacy.read_text() == '{"run_id": "old000"}' and new.read_text() == '{"run_id": "new000"}'
+
+
+def test_an_explicit_state_path_never_migrates(tmp_path, monkeypatch):
+    from scripts import integration_state
+
+    _new, legacy = _legacy_layout(monkeypatch, tmp_path)
+    legacy.write_text("{}")
+    other = tmp_path / "elsewhere.json"
+    assert integration_state.migrate_legacy(other) == other
+    assert legacy.exists() and not other.exists()
+
+
+def test_a_legacy_path_that_is_not_a_file_refuses(tmp_path, monkeypatch):
+    from scripts import integration_state
+
+    new, legacy = _legacy_layout(monkeypatch, tmp_path)
+    legacy.mkdir()
+    with pytest.raises(integration_state.StateMigrationError, match="not a regular file"):
+        integration_state.migrate_legacy(new)

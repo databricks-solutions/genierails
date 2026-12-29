@@ -5,10 +5,17 @@ stubbed and `make` is replaced by a fake that reproduces each target's file
 effects (using the real placeholder guard, access_tier_groups persister and
 remap_env_config.py), so the README step order and the scenario's own
 assertions are exercised without credentials.
+
+The scenario runs in its real scratch customer checkout (a git repo of this
+checkout's tracked files); the fake rehearse, release-plan, release and maintain
+run release_gate's own checkout checks on it, as the real targets do first.
 """
 
+import contextlib
 import json
 import os
+import re
+import stat
 import shlex
 import shutil
 import socket
@@ -24,11 +31,15 @@ from scripts import run_integration_tests as rit  # noqa: E402
 from scripts import run_parallel_tests as rpt  # noqa: E402
 from access_tier_groups import persist_access_tier_groups  # noqa: E402
 from scripts import environment_lock as env_lock  # noqa: E402
+from scripts import release_gate  # noqa: E402
 
 
 def _legacy(text: str) -> str:
     """Env config with no governance_mode was legacy before deterministic became the default."""
     return text if "governance_mode" in text else 'governance_mode = "legacy"\n' + text
+
+# The real teardown helpers (the fixture stubs them; the F3 tests put them back).
+REAL_TRY_DESTROY, REAL_TRY_DESTROY_ACCOUNT = rit._try_destroy, rit._try_destroy_account
 
 SPACE_ID = "01champion0dev"
 WAREHOUSE = "wh0champion"
@@ -36,26 +47,81 @@ DEV_TABLES = [f"dev_fin.finance.{t}" for t in rit.CHAMPION_TABLES]
 DEV_TABLES_SORTED = sorted(DEV_TABLES, key=str.lower)
 
 
+SECRET = "test-only-client-secret"
+AUTH = ('databricks_workspace_host = ""\ndatabricks_client_id = "d0000000-0000-0000-0000-00000000d001"\n'
+        f'databricks_client_secret = "{SECRET}"\n')
+
+
 def _var(args, key):
     return next((a.split("=", 1)[1] for a in args if a.startswith(f"{key}=")), None)
+
+
+CLASSIFICATION = "databricks_data_classification_catalog_config"
+
+
+def _classification_state(catalogs):
+    """A data_access state as enable-classification leaves it (prevent_destroy configs)."""
+    return {"version": 4, "resources": [
+        {"module": "module.data_access", "mode": "managed", "type": CLASSIFICATION, "name": "classification",
+         "instances": [{"index_key": c, "attributes": {"name": f"catalogs/{c}/config"}} for c in catalogs]},
+        {"module": "module.data_access", "mode": "managed", "type": "databricks_entity_tag_assignment",
+         "name": "assignments", "instances": [{"index_key": "t|c|class.email_address"}]},
+    ]}
 
 
 class FakeMake:
     """Records make invocations and applies each target's essential effects."""
 
     def __init__(self, envs: Path):
-        self.envs = envs
         self.calls: list[list[str]] = []
+        self.events: list[tuple] = []  # destroy and state rm, in order
+        self.destroy_codes: dict[str, int] = {}
+        self.rehearsed: dict | None = None
+
+    @property
+    def envs(self) -> Path:
+        # The scenario points ENVS_DIR at its scratch customer checkout while it runs.
+        return rit.ENVS_DIR
+
+    @staticmethod
+    def _git(env_dir, *args):
+        return subprocess.run(["git", "-C", str(env_dir), *args], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def _nothing_secret_committed(self, args, env_dir):
+        """The scratch repo tracks no credentials, Terraform state or caches, or Genie ID markers."""
+        root = self._git(env_dir, "rev-parse", "--show-toplevel")
+        tracked = self._git(root, "ls-files").splitlines()
+        envs = [rel for rel in tracked if "/envs/" in f"/{rel}"]
+        assert envs, "envs/ is not committed"
+        bad = [rel for rel in envs if Path(rel).name == "auth.auto.tfvars" or ".tfstate" in Path(rel).name
+               or "/.terraform/" in f"/{rel}" or Path(rel).name.startswith(".genie_")]
+        assert not bad, f"make {' '.join(args)}: the champion checkout commits secrets or state: {bad}"
+        # They exist on disk, so the check above means they are ignored, not absent.
+        on_disk = [p.name for p in self.envs.rglob("*")]
+        assert "auth.auto.tfvars" in on_disk and "terraform.tfstate" in on_disk and ".terraform" in on_disk
+
+    def _clean(self, args, env_dir):
+        """release_gate.clean_check's exact test (checkout_status), on the real scratch repo."""
+        self._nothing_secret_committed(args, env_dir)
+        status = release_gate.checkout_status(env_dir)
+        assert status["clean_tree"], f"make {' '.join(args)}: the checkout is not clean: {status['dirty']}"
+        assert status["commit"] == self._git(env_dir, "rev-parse", "HEAD")
+        return status
 
     def _done(self, args, code=0, out=""):
         return subprocess.CompletedProcess(["make", *args], code, stdout=out)
 
     def __call__(self, *args, check=True, capture=False, retries=0,
                  retry_delay_seconds=0, suffix_account_names=True, **_):
-        assert suffix_account_names is False, "champion must not suffix account names"
         args = list(args)
-        self.calls.append(args)
         target = args[0]
+        if target == "destroy":  # teardown's shared _try_destroy (make destroy, check=False)
+            return self._destroy(args, None)
+        assert suffix_account_names is False, "champion must not suffix account names"
+        self.calls.append(args)
+        if target in ("setup", "generate", "promote-to"):
+            assert _var(args, "COMMIT") == "0", f"make {target} must not offer to commit (the scenario commits)"
         env = _var(args, "ENV")
         env_dir = self.envs / env if env else None
         result = getattr(self, "_" + target.replace("-", "_"))(args, env_dir)
@@ -66,10 +132,10 @@ class FakeMake:
     def _setup(self, args, env_dir):
         for sub in ("generated", "data_access", "ddl"):
             (env_dir / sub).mkdir(parents=True, exist_ok=True)
-        (env_dir / "auth.auto.tfvars").write_text(
-            'databricks_workspace_host = ""\n'
-            'databricks_client_id = "d0000000-0000-0000-0000-00000000d001"\n'
-        )
+        if not (env_dir / "auth.auto.tfvars").exists():
+            (env_dir / "auth.auto.tfvars").write_text(AUTH)
+        (env_dir / ".terraform").mkdir(exist_ok=True)  # terraform init's provider cache
+        (env_dir / ".terraform" / "terraform.tfstate").write_text("{}")
         if env_dir.name == "dev" and not (env_dir / "env.auto.tfvars").exists():
             # What make setup ENV=dev copies from the walkthrough (README Dev step 1).
             shutil.copy2(rit.DEV_TO_PROD_TEMPLATE, env_dir / "env.auto.tfvars")
@@ -140,17 +206,30 @@ class FakeMake:
         return self._done(args, record.returncode, record.stdout + record.stderr)
 
     def _enable_classification(self, args, env_dir):
-        return self._guard(args, env_dir)
+        guarded = self._guard(args, env_dir)
+        if guarded.returncode == 0:  # the data_access layer now holds the catalog's classification config
+            catalog = "dev_fin" if env_dir.name == "dev" else "prod_fin"
+            (env_dir / "data_access" / "terraform.tfstate").write_text(json.dumps(_classification_state([catalog])))
+        return guarded
 
     def _rehearse(self, args, env_dir):
+        # Its clean check (release_gate.py clean-check) runs first: a committed envs/ and an untouched shared/.
+        status = self._clean(args, env_dir)
         # rehearse's access check reads the committed attribution generate wrote.
         assert self._agent_tables(env_dir) == {rit.CHAMPION_AGENT: DEV_TABLES_SORTED}, \
             "rehearse before generate recorded"
         assert _var(args, "VERIFY_KEY_COLUMN") is None  # no key flag: picked per table
-        # A passing verify-access saves the keys it proved per table.
-        with (env_dir / "env.auto.tfvars").open("a") as f:
-            f.write('verify_key_columns = { "dev_fin.finance.customers" = "customer_id" }\n')
-        return self._done(args, 0, "  ✓ [PASS] column-mask x\n  RESULT: ALL EFFECTIVE (1 passed / 1)\n")
+        self.rehearsed = {"commit": status["commit"],
+                          "dev_tree": self._git(env_dir, "rev-parse", f"HEAD:{self._rel(env_dir)}")}
+        # Deterministic: applying commands never edit committed files; verify-access prints its keys.
+        return self._done(args, 0, "  ✓ [PASS] column-mask x\n  RESULT: ALL EFFECTIVE (1 passed / 1)\n"
+                                   "NOTE: verify-access proved these row-pairing keys; applying commands don't "
+                                   "edit committed files, so to pin them add to envs/dev/env.auto.tfvars in a PR:\n"
+                                   '  verify_key_columns = { "dev_fin.finance.customers" = "customer_id" }\n')
+
+    @staticmethod
+    def _rel(env_dir):
+        return os.path.relpath(env_dir.resolve(), release_gate.repo_root(env_dir))
 
     @staticmethod
     def _agent_tables(env_dir):
@@ -177,27 +256,106 @@ class FakeMake:
         (dest / "generated" / "masking_functions.sql").write_text("-- prod masks\n")
         return self._done(args)
 
+    def _release_plan(self, args, env_dir):
+        # release-plan's clean check and provenance: clean, HEAD on local main (no remotes: local-only
+        # provenance), and dev exactly as rehearsed (its receipt is reused while dev's inputs are unchanged).
+        status = self._clean(args, env_dir)
+        repo = Path(status["repo"])
+        assert release_gate.local_main_mode(repo).allowed, "the champion checkout must allow local-main provenance"
+        assert release_gate.is_ancestor(repo, status["commit"], "refs/heads/main"), "HEAD is not on local main"
+        assert self.rehearsed, "release-plan before make rehearse ENV=dev"
+        dev = env_dir.parent / "dev"
+        assert self._git(env_dir, "rev-parse", f"HEAD:{self._rel(dev)}") == self.rehearsed["dev_tree"], \
+            "the committed envs/dev is not the tree make rehearse ENV=dev proved"
+        # The customer block commits generated/ (the root .gitignore ignores it everywhere).
+        assert release_gate.tracked(repo, env_dir / "generated" / "masking_functions.sql")
+        manifest = release_gate.env_state(release_gate.cloud_dir_of(env_dir), "prod") / "manifests" / "m1" / "manifest.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"commit": status["commit"]}))
+        return self._done(args, 0, f"  Manifest (immutable): {manifest}\n")
+
     def _release(self, args, env_dir):
+        manifest = Path(_var(args, "MANIFEST") or "")
+        assert manifest.is_file(), "make release must name release-plan's manifest (non-interactive)"
+        commit = json.loads(manifest.read_text())["commit"]
+        assert self._git(env_dir, "rev-parse", "HEAD") == commit, "release at another commit than its plan"
         lock_path = env_dir / env_lock.LOCK_RELPATH
         lock_path.write_text(json.dumps({"pid": os.getpid(), "host": socket.gethostname()}))
         lock_path.unlink()
         (env_dir / ".genie_space_id_champion_finance_analytics").write_text("01champion0prod\n")
+        # The release receipt make maintain checks against (release_gate.release_receipt's digests).
+        repo, cloud_dir = release_gate.repo_root(env_dir), release_gate.cloud_dir_of(env_dir)
+        receipt = release_gate.release_dir(cloud_dir, "prod") / f"r-{commit[:12]}.json"
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(json.dumps({
+            "kind": "release", "version": release_gate.VERSION, "env": "prod", "commit": commit,
+            "created_at": "2026-01-01T00:00:00Z", "digests": {
+                "code": release_gate.code_fingerprint(repo, cloud_dir),
+                "env": release_gate.env_fingerprint(env_dir),
+                "generated": release_gate.generated_digest(env_dir / "generated")}}))
         return self._done(args, 0, (
             "  ✓ [PASS] column-mask x\n  RESULT: ALL EFFECTIVE (1 passed / 1)\n"
             "=== Release complete (prod) ===\n"))
 
     def _maintain(self, args, env_dir):
+        # The real maintain_check: HEAD is the released commit, the tree is clean, the digests match.
+        self._nothing_secret_committed(args, env_dir)
+        release_gate.maintain_check(env_dir, "prod")
         return self._done(args)
+
+    def _destroy(self, args, env_dir):
+        env = _var(args, "ENV")
+        self.events.append(("destroy", env))
+        state = self.envs / env / "data_access" / "terraform.tfstate"
+        if state.is_file() and any(r["type"] == CLASSIFICATION and r["instances"]
+                                   for r in json.loads(state.read_text())["resources"]):
+            # Terraform plans the destroy, then refuses: lifecycle.prevent_destroy.
+            return self._done(args, 1, "Error: Instance cannot be destroyed (prevent_destroy)\n")
+        code = self.destroy_codes.get(env, 0)
+        if code == 0:
+            for name in ("terraform.tfstate", "data_access/terraform.tfstate"):
+                (self.envs / env / name).unlink(missing_ok=True)
+        return self._done(args, code)
+
+    def state_rm(self, env, layer, address):
+        """rit._terraform_state_rm: forget ``address`` in env's data_access state."""
+        self.events.append(("state rm", env, address))
+        assert layer == "data_access"
+        state = self.envs / env / "data_access" / "terraform.tfstate"
+        data = json.loads(state.read_text())
+        for resource in data["resources"]:
+            base = f"{resource['module']}.{resource['type']}.{resource['name']}"
+            resource["instances"] = [i for i in resource["instances"]
+                                     if f"{base}[{json.dumps(i['index_key'])}]" != address]
+        state.write_text(json.dumps(data))
+        return 0
 
 
 @pytest.fixture
 def champion(tmp_path, monkeypatch):
     envs = tmp_path / "envs"
-    envs.mkdir()
+    for env in ("dev", "prod", "account"):  # what provision_test_env.py writes for each env
+        (envs / env).mkdir(parents=True)
+        (envs / env / "auth.auto.tfvars").write_text(AUTH)
     fake = FakeMake(envs)
     waits, teardown = [], []
     monkeypatch.setattr(rit, "ENVS_DIR", envs)
     monkeypatch.setattr(rit, "_make", fake)
+    monkeypatch.setattr(rit, "_terraform_state_rm", fake.state_rm)
+    monkeypatch.delenv("GENIERAILS_STATE_DIR", raising=False)
+    # The real scratch customer checkout, under tmp_path; remember each one made.
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    real_checkout = rit._champion_checkout
+    checkouts = fake.checkouts = []
+
+    @contextlib.contextmanager
+    def checkout_under_tmp(*a, **k):
+        with real_checkout(*a, parent=scratch, **k) as made:
+            checkouts.append(made)
+            yield made
+
+    monkeypatch.setattr(rit, "_champion_checkout", checkout_under_tmp)
     monkeypatch.setattr(rit, "_preamble_cleanup", lambda *a, **k: None)
     monkeypatch.setattr(rit, "_setup_data", lambda *a, **k: WAREHOUSE)
     monkeypatch.setattr(rit, "_get_or_find_warehouse", lambda _auth, wh: wh)
@@ -214,7 +372,7 @@ def champion(tmp_path, monkeypatch):
                         lambda _a, sid: {"space_id": sid, "title": rit.CHAMPION_SPACE_TITLE})
     # A release grants CAN_RUN on the prod agent to exactly its agent file's acl_groups.
     monkeypatch.setattr(rit, "_get_genie_space_acl_groups", lambda _a, _sid: {"admins", *rit._load_tfvars(
-        envs / "prod" / "agents" / f"{rit.CHAMPION_AGENT}.auto.tfvars")["acl_groups"]})
+        rit.ENVS_DIR / "prod" / "agents" / f"{rit.CHAMPION_AGENT}.auto.tfvars")["acl_groups"]})
     for name in ("_try_destroy", "_try_destroy_account", "_delete_genie_space_via_api",
                  "_delete_account_groups", "_teardown_data"):
         monkeypatch.setattr(rit, name, lambda *a, _n=name, **k: teardown.append(_n))
@@ -234,18 +392,20 @@ def test_champion_dry_run_follows_the_readme_order(champion):
     rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
 
     groups = '--groups "champion_full_abc123,champion_analyst_abc123"'
-    assert fake.calls == [
-        ["setup", "ENV=dev"],
-        ["generate", "ENV=dev", "MODE=genie"],                       # placeholder: refused
-        ["generate", "ENV=dev", "MODE=genie", f"GENERATE_ARGS={groups}"],
+    calls = [[a for a in call if not a.startswith("MANIFEST=")] for call in fake.calls]
+    assert calls == [
+        ["setup", "ENV=dev", "COMMIT=0"],
+        ["generate", "ENV=dev", "MODE=genie", "COMMIT=0"],                       # placeholder: refused
+        ["generate", "ENV=dev", "MODE=genie", f"GENERATE_ARGS={groups}", "COMMIT=0"],
         ["enable-classification", "ENV=dev"],
         ["enable-classification", "ENV=dev"],
-        ["generate", "ENV=dev"],
+        ["generate", "ENV=dev", "COMMIT=0"],
         ["rehearse", "ENV=dev"],
-        ["setup", "ENV=prod"],
-        ["promote-to", "ENV=prod"],
+        ["setup", "ENV=prod", "COMMIT=0"],
+        ["promote-to", "ENV=prod", "COMMIT=0"],
         ["enable-classification", "ENV=prod"],
         ["enable-classification", "ENV=prod"],
+        ["release-plan", "ENV=prod"],
         ["release", "ENV=prod"],
         ["maintain", "ENV=prod"],
     ]
@@ -262,10 +422,10 @@ def test_champion_dry_run_follows_the_readme_order(champion):
     assert prod_agent["acl_groups"] == groups and prod_agent["genie_space_id"] == ""
     assert "uc_tables" not in dev_cfg
     assert dev_cfg["enable_auto_tagging"] is True
-    assert dev_cfg["verify_key_columns"] == {"dev_fin.finance.customers": "customer_id"}
-    assert "verify_key_column" not in dev_cfg
+    # Deterministic rehearse prints the keys it proved; it never edits the committed env file.
+    assert "verify_key_columns" not in dev_cfg and "verify_key_column" not in dev_cfg
     prod_cfg = rit._load_tfvars(envs / "prod" / "env.auto.tfvars")
-    assert prod_cfg["verify_key_columns"] == {"prod_fin.finance.customers": "customer_id"}
+    assert "verify_key_columns" not in prod_cfg
     # Promote and release neither write nor need the retired exposure flag.
     assert "business_access_enabled" not in prod_cfg
     assert prod_cfg["sql_warehouse_id"] == WAREHOUSE
@@ -286,6 +446,276 @@ def test_champion_tears_down_when_a_step_fails(champion, monkeypatch):
         rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
     assert {"_try_destroy", "_try_destroy_account", "_delete_genie_space_via_api",
             "_delete_account_groups", "_teardown_data"} <= set(teardown)
+
+
+def test_the_scratch_checkout_is_removed_and_the_test_envs_get_its_state(champion):
+    fake, envs, _waits, _teardown = champion
+    os.environ["GENIERAILS_STATE_DIR"] = "/elsewhere/state"
+    try:
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    finally:
+        restored = os.environ.pop("GENIERAILS_STATE_DIR", None)
+    assert restored == "/elsewhere/state"  # unset only while the scenario ran
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()
+    assert rit.ENVS_DIR == envs and rit._ACTIVE_CLOUD_ROOT is None
+    # The test envs mirror what the run left (provisioned auth kept, the run's files back).
+    assert (envs / "dev" / "auth.auto.tfvars").read_text() == AUTH
+    assert (envs / "prod" / ".genie_space_id_champion_finance_analytics").is_file()
+
+
+def test_the_scratch_checkout_is_removed_when_a_step_fails(champion, monkeypatch):
+    fake, envs, _waits, _teardown = champion
+    monkeypatch.setattr(FakeMake, "_rehearse", lambda self, args, env_dir: self._done(args, 2, "boom\n"))
+    with pytest.raises(RuntimeError, match="make rehearse ENV=dev"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()
+    assert rit.ENVS_DIR == envs and rit._ACTIVE_CLOUD_ROOT is None
+
+
+def test_the_scratch_checkout_is_removed_on_interrupt(champion, monkeypatch):
+    fake, envs, _waits, teardown = champion
+
+    def interrupted(self, args, env_dir):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(FakeMake, "_promote_to", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()
+    assert "_teardown_data" in teardown  # teardown still ran
+
+
+def test_a_failed_mirror_back_keeps_only_terraform_state(champion, monkeypatch, capsys):
+    fake, envs, _waits, _teardown = champion
+
+    def disk_full(*_a):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(rit, "_sync_envs_back", disk_full)
+    with pytest.raises(OSError, match="No space left"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()  # the temp copy (auth files and all) is always removed
+    out = capsys.readouterr().out.replace("\x1b[31m", "").replace("\x1b[0m", "")
+    match = re.search(r"KEPT  this run's Terraform state in (\S+?):? ", out)
+    assert match, out
+    kept = Path(match.group(1))
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o700
+    files = sorted(str(p.relative_to(kept)) for p in kept.rglob("*") if p.is_file())
+    assert files, "no Terraform state was kept"
+    assert all(".tfstate" in Path(f).name for f in files), files
+    assert "aws/envs/prod/data_access/terraform.tfstate" in files
+    assert not any(".terraform/" in f for f in files)  # provider caches are not state
+    for path in kept.rglob("*"):
+        if path.is_file():
+            assert "auth.auto.tfvars" not in path.name and SECRET not in path.read_text()
+    assert rit.ENVS_DIR == envs and rit._ACTIVE_CLOUD_ROOT is None
+    shutil.rmtree(kept)
+
+
+def _kept_state_dir(out):
+    out = out.replace("\x1b[31m", "").replace("\x1b[0m", "")
+    match = re.search(r"KEPT  this run's Terraform state in (\S+?):? ", out)
+    assert match, out
+    return Path(match.group(1)), out
+
+
+def _assert_only_state(kept):
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o700
+    files = [p for p in kept.rglob("*") if p.is_file()]
+    assert files and all(".tfstate" in p.name for p in files), files
+    assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in files)
+    assert not any(".terraform" in p.relative_to(kept).parts for p in files)
+    assert all(SECRET not in p.read_text() for p in files)
+    return sorted(str(p.relative_to(kept)) for p in files)
+
+
+def _no_auth_anywhere(*roots):
+    for root in roots:
+        if root.exists():
+            assert not [p for p in root.rglob("auth.auto.tfvars")], root
+
+
+def test_when_mirror_back_and_the_state_copy_both_fail_the_state_is_moved_out(champion, monkeypatch, capsys):
+    fake, envs, _waits, _teardown = champion
+
+    def fail(*_a):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(rit, "_sync_envs_back", fail)
+    monkeypatch.setattr(rit, "_keep_terraform_state", fail)
+    with pytest.raises(OSError, match="No space left"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()  # the temp copy is removed, auth files and all
+    kept, out = _kept_state_dir(capsys.readouterr().out)
+    assert kept.parent == checkout.root.parent  # beside it: the same filesystem, so a rename
+    assert "aws/envs/prod/data_access/terraform.tfstate" in _assert_only_state(kept)
+    _no_auth_anywhere(kept, checkout.root.parent)
+    shutil.rmtree(kept)
+
+
+def test_a_state_copy_failing_midway_leaves_no_partial_copy(champion, monkeypatch, capsys):
+    fake, envs, _waits, _teardown = champion
+    real_copy2 = shutil.copy2
+
+    def disk_full_on_the_way_back(*_a):
+        calls = []
+
+        def copy2(*a, **k):  # the first state file copies, the second runs out of space
+            calls.append(a)
+            if len(calls) > 1:
+                raise OSError("No space left on device")
+            return real_copy2(*a, **k)
+
+        monkeypatch.setattr(rit.shutil, "copy2", copy2)
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(rit, "_sync_envs_back", disk_full_on_the_way_back)
+    with pytest.raises(OSError):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()
+    kept, _out = _kept_state_dir(capsys.readouterr().out)
+    # Only the moved-state dir remains: the partial copy was removed.
+    leftovers = sorted(p for p in checkout.root.parent.iterdir() if p.name.startswith("genierails-champion-state-"))
+    assert leftovers == [kept]
+    assert len(_assert_only_state(kept)) >= 2
+    shutil.rmtree(kept)
+
+
+def test_when_a_state_file_cannot_be_moved_the_checkout_is_kept_without_auth(champion, monkeypatch, capsys):
+    fake, envs, _waits, _teardown = champion
+
+    def fail(*_a):
+        raise OSError("No space left on device")
+
+    def rename_fails(source, target):
+        raise OSError("Read-only file system")
+
+    monkeypatch.setattr(rit, "_sync_envs_back", fail)
+    monkeypatch.setattr(rit, "_keep_terraform_state", fail)
+    monkeypatch.setattr(rit, "_rename_state", rename_fails)
+    with pytest.raises(OSError, match="No space left"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    (checkout,) = fake.checkouts
+    out = capsys.readouterr().out.replace("\x1b[31m", "").replace("\x1b[0m", "")
+    assert checkout.root.exists()  # it still holds state that couldn't be moved
+    assert (checkout.envs / "prod" / "data_access" / "terraform.tfstate").is_file()
+    _no_auth_anywhere(checkout.root)
+    assert f"FAIL  could not move every Terraform state file out of the champion checkout; KEPT {checkout.root}" in out
+    assert "Read-only file system" in out
+    shutil.rmtree(checkout.root)
+    for leftover in checkout.root.parent.glob("genierails-champion-state-*"):
+        shutil.rmtree(leftover)
+
+
+def test_mirror_back_keeps_the_provisioned_envs_terraform_cache(champion):
+    fake, envs, _waits, _teardown = champion
+    (envs / "dev" / ".terraform").mkdir()
+    (envs / "dev" / ".terraform" / "providers.marker").write_text("cached")
+    rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    assert (envs / "dev" / ".terraform" / "providers.marker").read_text() == "cached"
+    assert not (envs / "dev" / ".terraform" / "terraform.tfstate").exists()  # the scratch's cache stays behind
+
+
+def test_preamble_failure_still_runs_champion_teardown(champion, monkeypatch):
+    fake, envs, _waits, teardown = champion
+
+    def boom(*a, **k):
+        raise RuntimeError("preamble boom")
+
+    monkeypatch.setattr(rit, "_preamble_cleanup", boom)
+    with pytest.raises(RuntimeError, match="preamble boom"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    assert "_teardown_data" in teardown and "_delete_account_groups" in teardown
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()
+
+
+def test_the_rehearsed_commit_must_not_change_before_release_plan(champion, monkeypatch):
+    fake, envs, _waits, _teardown = champion
+    real_promote = FakeMake._promote_to
+
+    def promote_and_touch_dev(self, args, env_dir):
+        (self.envs / "dev" / "env.auto.tfvars").write_text(
+            (self.envs / "dev" / "env.auto.tfvars").read_text() + "# edited after the rehearsal\n")
+        return real_promote(self, args, env_dir)
+
+    monkeypatch.setattr(FakeMake, "_promote_to", promote_and_touch_dev)
+    with pytest.raises(AssertionError, match="envs/dev changed since"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    assert not any(call[0] == "release-plan" for call in fake.calls)
+
+
+# ── F3: teardown destroys past the classification config's prevent_destroy ──
+
+def _real_destroys(monkeypatch):
+    monkeypatch.setattr(rit, "_try_destroy", REAL_TRY_DESTROY)
+    monkeypatch.setattr(rit, "_try_destroy_account", REAL_TRY_DESTROY_ACCOUNT)
+
+
+def test_state_resource_addresses_reads_every_instance(tmp_path):
+    state = tmp_path / "terraform.tfstate"
+    state.write_text(json.dumps({"version": 4, "resources": [
+        {"module": "module.data_access", "mode": "managed", "type": CLASSIFICATION, "name": "classification",
+         "instances": [{"index_key": "dev_fin"}, {"index_key": 'odd"name'}]},
+        {"mode": "managed", "type": CLASSIFICATION, "name": "single", "instances": [{}]},
+        {"mode": "managed", "type": CLASSIFICATION, "name": "counted", "instances": [{"index_key": 0}]},
+        {"mode": "managed", "type": CLASSIFICATION, "name": "gone", "instances": []},
+        {"mode": "data", "type": CLASSIFICATION, "name": "read", "instances": [{}]},
+        {"module": "module.data_access", "mode": "managed", "type": "databricks_entity_tag_assignment",
+         "name": "assignments", "instances": [{"index_key": "x"}]},
+    ]}))
+    assert rit._state_resource_addresses(state, CLASSIFICATION) == sorted([
+        f'module.data_access.{CLASSIFICATION}.classification["dev_fin"]',
+        f'module.data_access.{CLASSIFICATION}.classification["odd\\"name"]',
+        f"{CLASSIFICATION}.single",
+        f"{CLASSIFICATION}.counted[0]",
+    ])
+    assert rit._state_resource_addresses(tmp_path / "missing.tfstate", CLASSIFICATION) == []
+    state.write_text("{not json")
+    with pytest.raises(ValueError):
+        rit._state_resource_addresses(state, CLASSIFICATION)
+
+
+def test_teardown_forgets_classification_configs_before_each_destroy(champion, monkeypatch):
+    fake, envs, _waits, teardown = champion
+    _real_destroys(monkeypatch)
+    rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    address = f"module.data_access.{CLASSIFICATION}.classification"
+    assert fake.events == [
+        ("state rm", "prod", f'{address}["prod_fin"]'), ("destroy", "prod"),
+        ("state rm", "dev", f'{address}["dev_fin"]'), ("destroy", "dev"),
+    ]
+    assert {"_delete_genie_space_via_api", "_delete_account_groups", "_teardown_data"} <= set(teardown)
+
+
+def test_a_failed_destroy_fails_the_champion_after_the_rest_of_teardown(champion, monkeypatch, capsys):
+    fake, envs, _waits, teardown = champion
+    _real_destroys(monkeypatch)
+    fake.destroy_codes["prod"] = 1
+    with pytest.raises(AssertionError, match=r"champion teardown failed: make destroy ENV=prod"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    assert ("destroy", "dev") in fake.events  # the rest of teardown still ran
+    assert {"_delete_genie_space_via_api", "_delete_account_groups", "_teardown_data"} <= set(teardown)
+    out = capsys.readouterr().out
+    assert "make destroy ENV=prod failed (exit 1)" in out and "TEARDOWN FAILED" in out
+    # Its Terraform state is mirrored back to the test envs for a later cleanup.
+    assert (envs / "prod" / "data_access" / "terraform.tfstate").is_file()
+
+
+def test_a_failed_destroy_keeps_the_original_failure(champion, monkeypatch):
+    fake, envs, _waits, _teardown = champion
+    _real_destroys(monkeypatch)
+    fake.destroy_codes["dev"] = 1
+    monkeypatch.setattr(FakeMake, "_release_plan", lambda self, args, env_dir: self._done(args, 2, "refused\n"))
+    with pytest.raises(RuntimeError, match="make release-plan ENV=prod") as exc:
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    assert any("make destroy ENV=dev" in note for note in getattr(exc.value, "__notes__", []))
 
 
 def test_missing_class_tags_fail_by_default_without_seeding(monkeypatch):

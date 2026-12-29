@@ -1252,3 +1252,37 @@ def test_metastore_create_failure_saves_cleanup_progress(monkeypatch, tmp_path):
     assert any("workspace_id" not in snapshot for snapshot in saved)
     assert any(snapshot.get("admin_group_id") == "group-id" for snapshot in saved)
     assert any("admin_group_id" not in snapshot for snapshot in saved)
+
+
+def test_provision_moves_an_old_location_state_file_before_reading(tmp_path, monkeypatch):
+    from scripts import integration_state
+
+    monkeypatch.setattr(integration_state, "STATE_DIR", tmp_path / ".genierails-state")
+    monkeypatch.setattr(integration_state, "LEGACY_DIR", tmp_path / "scripts")
+    (tmp_path / "scripts").mkdir()
+    legacy = tmp_path / "scripts" / ".test_env_state.aws.json"
+    legacy.write_text('{"workspace_id": 7}')
+    monkeypatch.setattr(provision_test_env, "STATE_FILE", integration_state.state_file("aws"))
+
+    assert provision_test_env._load_state() == {"workspace_id": 7}
+    assert not legacy.exists()
+
+
+def test_provision_teardown_refuses_two_state_files(tmp_path, monkeypatch, capsys):
+    from scripts import integration_state
+
+    monkeypatch.setattr(integration_state, "STATE_DIR", tmp_path / ".genierails-state")
+    monkeypatch.setattr(integration_state, "LEGACY_DIR", tmp_path / "scripts")
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / ".genierails-state").mkdir()
+    (tmp_path / "scripts" / ".test_env_state.aws.json").write_text('{"workspace_id": 1}')
+    integration_state.state_file("aws").write_text('{"workspace_id": 2}')
+    monkeypatch.setattr(provision_test_env, "STATE_FILE", integration_state.state_file("aws"))
+
+    with pytest.raises(SystemExit) as exc:
+        provision_test_env.cmd_teardown()
+
+    assert exc.value.code == 1
+    out = capsys.readouterr()
+    assert "two integration-test state files exist" in out.out + out.err
+    assert (tmp_path / "scripts" / ".test_env_state.aws.json").exists()

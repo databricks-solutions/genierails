@@ -34,6 +34,7 @@ if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* 
     if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
         sys.path.insert(0, _SHARED_DIR)
 from scripts import _shared_path  # noqa: E402
+from scripts import integration_state  # noqa: E402
 _shared_path.ensure()
 from scripts.run_ownership import owned_by_run, partition_owned, valid_run_suffix  # noqa: E402
 
@@ -61,7 +62,13 @@ def _bold(s): return f"\033[1m{s}\033[0m"
 
 
 def provision_for_scenario(scenario, env_file, cloud, suite_id, log_dir=None):
-    state_file = SCRIPT_DIR / f".test_env_state.{cloud}.{suite_id}.{scenario}.json"
+    # The repo-root .genierails-state/, never shared/ (scripts/integration_state.py).
+    state_file = integration_state.state_file(cloud, suite_id, scenario)
+    try:
+        integration_state.migrate_legacy(state_file)
+    except integration_state.StateMigrationError as exc:
+        print(f"  [{_ts()}] {_red(scenario)}: {exc}")
+        return {"scenario": scenario, "status": "provision_failed", "error": str(exc)}
     if state_file.exists():
         print(f"  [{_ts()}] {_yellow(scenario)}: existing state file found; tearing down before provisioning...")
         if teardown_scenario(scenario, str(state_file), env_file, cloud):

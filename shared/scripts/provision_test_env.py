@@ -71,8 +71,12 @@ Storage setup (fully automated)
 
 State file
 ----------
-  scripts/.test_env_state.json  — written by provision, read by teardown.
-  This file is gitignored.  If it is missing, teardown does nothing.
+  .genierails-state/test_env_state.<cloud>.json (repo root) — written by
+  provision, read by teardown and the integration-test runners. It is
+  gitignored and kept out of shared/, whose ignored files make rehearse's
+  clean check refuse. A file at the old shared/scripts/.test_env_state.<cloud>.json
+  is moved there on first use (both present: refused). If it is missing,
+  teardown does nothing.
 """
 
 from __future__ import annotations
@@ -95,6 +99,7 @@ if not __package__:  # run by path: python3 shared/scripts/<name>.py; scripts.* 
     if _SHARED_DIR not in {str(Path(entry or ".").resolve()) for entry in sys.path}:
         sys.path.insert(0, _SHARED_DIR)
 from scripts import _shared_path  # noqa: E402
+from scripts import integration_state  # noqa: E402
 _shared_path.ensure()
 
 try:
@@ -136,7 +141,7 @@ if _parallel_state:
     else:
         TEST_ENVS_DIR = CLOUD_ROOT / "envs" / "parallel_test" / _scenario_name
 else:
-    STATE_FILE = SCRIPT_DIR / f".test_env_state.{_default_cloud}.json"
+    STATE_FILE = integration_state.state_file(_default_cloud)
     TEST_ENVS_DIR = CLOUD_ROOT / "envs" / "test"
 DEFAULT_ENV_FILE = SCRIPT_DIR / f"account-admin.{_default_cloud}.env"
 
@@ -655,7 +660,16 @@ class StateFileError(RuntimeError):
     pass
 
 
+def _migrate_legacy_state() -> None:
+    """Move a state file left at the old shared/scripts/ location (both present: refuse)."""
+    try:
+        integration_state.migrate_legacy(STATE_FILE)
+    except integration_state.StateMigrationError as exc:
+        raise StateFileError(str(exc)) from exc
+
+
 def _save_state(state: dict) -> None:
+    _migrate_legacy_state()
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(state, indent=2)
     tmp = STATE_FILE.with_name(f".{STATE_FILE.name}.{os.getpid()}.tmp")
@@ -676,6 +690,7 @@ def _save_state(state: dict) -> None:
 
 
 def _load_state() -> dict | None:
+    _migrate_legacy_state()
     if not STATE_FILE.exists():
         return None
     try:
@@ -685,6 +700,7 @@ def _load_state() -> dict | None:
 
 
 def _clear_state() -> None:
+    _migrate_legacy_state()
     if STATE_FILE.exists():
         STATE_FILE.unlink()
 
@@ -1058,7 +1074,7 @@ def cmd_provision(cfg: dict[str, str], dry_run: bool = False, force: bool = Fals
             _warn(f"  Metastore:  {existing.get('metastore_name')} ({existing.get('metastore_id')})")
             cmd_teardown(env_file=env_file)
         else:
-            _warn("A provisioned environment already exists (found .test_env_state.json).")
+            _warn(f"A provisioned environment already exists (found {_display_path(STATE_FILE)}).")
             _warn(f"  Workspace:  {existing.get('workspace_name')} ({existing.get('workspace_id')})")
             _warn(f"  Metastore:  {existing.get('metastore_name')} ({existing.get('metastore_id')})")
             print("\n  Run `teardown` first, or use --force to replace it.", file=sys.stderr)
