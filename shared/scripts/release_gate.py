@@ -596,6 +596,10 @@ _ENGINE_NOT_COMMITTED = ("deterministic rehearse/release-plan need the engine co
                          "repo so receipts can fingerprint it")
 
 
+# Where provision_test_env.py kept its state before scripts/integration_state.py moved it.
+_OLD_TEST_STATE = re.compile(r"shared/scripts/\.test_env_state\.[^/]+\.json")
+
+
 def _engine_cache(rel: str) -> bool:
     parts = Path(rel).parts
     return any(part in _ENGINE_CACHE_DIRS for part in parts[:-1]) or parts[-1] in _ENGINE_CACHE_FILES
@@ -627,7 +631,12 @@ def _engine_dirty(repo: Path) -> list[str]:
     ignored = git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--",
                   _rel(repo, shared)).stdout
     for rel in sorted(filter(None, ignored.split("\0"))):
-        if not _engine_cache(rel):
+        if _OLD_TEST_STATE.fullmatch(rel):
+            reasons.append(f"ignored file under shared/: {rel} is integration-test state at its old location; "
+                           "move it (never delete it: it records live test resources) by running "
+                           "python3 shared/scripts/provision_test_env.py status, which moves it to "
+                           ".genierails-state/ at the repo root")
+        elif not _engine_cache(rel):
             reasons.append(f"ignored file under shared/ (not in the code fingerprint; commit or delete it): {rel}")
     return reasons
 

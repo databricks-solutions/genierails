@@ -1442,6 +1442,17 @@ def test_provisioned_test_state_does_not_dirty_rehearse_clean_check(repo):
     assert status["clean_tree"] is True, status
 
 
+def test_an_old_location_test_state_refusal_names_the_migration(repo):
+    """The clean check still refuses it (it is not in the code fingerprint), naming how to move it."""
+    from shared.scripts import release_gate as rg
+
+    _plant_state_files(repo, ROOT / "shared" / "scripts" / ".test_env_state.aws.json")
+    status = rg.checkout_status(_envs(repo) / "dev")
+    assert status["clean_tree"] is False
+    (reason,) = [r for r in status["dirty"] if ".test_env_state" in r]
+    assert "old location" in reason and "provision_test_env.py status" in reason and "never delete" in reason
+
+
 def test_parallel_test_state_does_not_dirty_rehearse_clean_check(repo):
     from shared.scripts import release_gate as rg
     from scripts import integration_state

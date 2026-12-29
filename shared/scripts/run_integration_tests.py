@@ -6644,7 +6644,8 @@ def _copy_tracked_checkout(source_repo: Path, dest: Path) -> list[str]:
 
 def _sync_envs_back(scratch_envs: Path, envs_dir: Path, names) -> None:
     """Mirror the scratch env dirs back over ``envs_dir`` (Terraform state and all), so the
-    test envs record what the run left, exactly as a run in place would have."""
+    test envs record what the run left, as a run in place would have. Terraform's
+    .terraform/ caches aren't copied either way: each env keeps its own."""
     for name in names:
         source, dest = scratch_envs / name, envs_dir / name
         if not source.is_dir():
@@ -6652,11 +6653,35 @@ def _sync_envs_back(scratch_envs: Path, envs_dir: Path, names) -> None:
         staged = envs_dir / f".{name}.champion-sync-{os.getpid()}"
         shutil.rmtree(staged, ignore_errors=True)
         shutil.copytree(source, staged, symlinks=True, ignore=shutil.ignore_patterns(".terraform"))
+        if dest.is_dir() and not dest.is_symlink():
+            for cache in dest.rglob(".terraform"):
+                if cache.is_dir() and not cache.is_symlink():
+                    target = staged / cache.relative_to(dest)
+                    if target.parent.is_dir() and not target.exists():
+                        cache.rename(target)
         if dest.is_symlink() or dest.is_file():
             dest.unlink()
         elif dest.exists():
             shutil.rmtree(dest)
         staged.rename(dest)
+
+
+def _keep_terraform_state(scratch_root: Path, parent: Path | None) -> Path | None:
+    """Copy only the Terraform state files (*.tfstate*) under ``scratch_root`` into a new
+    0700 directory, keeping their repo-relative paths; that directory, or None if none."""
+    import tempfile
+
+    states = [p for p in scratch_root.rglob("*.tfstate*")
+              if p.is_file() and not p.is_symlink() and ".terraform" not in p.relative_to(scratch_root).parts]
+    if not states:
+        return None
+    kept = Path(tempfile.mkdtemp(prefix="genierails-champion-state-", dir=parent))  # mode 0700
+    for path in states:
+        target = kept / path.relative_to(scratch_root)
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        shutil.copy2(path, target)
+        os.chmod(target, 0o600)
+    return kept
 
 
 @contextlib.contextmanager
@@ -6669,9 +6694,10 @@ def _champion_checkout(envs=CHAMPION_CHECKOUT_ENVS, *, source_repo: Path | None 
     receipts, manifests and Terraform state stay in the scratch checkout. The
     named test env dirs are copied in first and mirrored back afterwards
     (provisioned auth in, the run's state out, for the next run and teardown).
-    The scratch repo is always removed (on success, failure, Ctrl-C or SIGTERM)
-    once its env dirs are copied back; only if that copy fails is it kept, and
-    named, since it may hold the only Terraform state of live resources.
+    The scratch repo is always removed (on success, failure, Ctrl-C or SIGTERM).
+    If copying its env dirs back fails, only its Terraform state files are kept
+    first, in a new 0700 directory whose path is printed (they may be the only
+    record of live resources); auth files and everything else are deleted.
     """
     import signal
     import tempfile
@@ -6709,6 +6735,8 @@ def _champion_checkout(envs=CHAMPION_CHECKOUT_ENVS, *, source_repo: Path | None 
         checkout.commit("the customer .gitignore block")
         ENVS_DIR, _ACTIVE_CLOUD_ROOT = checkout.envs, checkout.cloud_dir
         activated = True
+        print(f"  Champion envs (active until the scenario ends): {checkout.envs} "
+              f"(copied from {envs_dir}, mirrored back afterwards)")
         yield checkout
     finally:
         synced = not activated
@@ -6722,13 +6750,26 @@ def _champion_checkout(envs=CHAMPION_CHECKOUT_ENVS, *, source_repo: Path | None 
                 os.environ["GENIERAILS_STATE_DIR"] = saved_state_dir
             if previous_term is not None:
                 signal.signal(signal.SIGTERM, previous_term)
-            if synced:
+            kept = None
+            remove = True
+            if not synced:
+                # Its envs/ may hold the only Terraform state of live test resources: keep that, only.
+                try:
+                    kept = _keep_terraform_state(root, parent)
+                except OSError as exc:
+                    # Can't save the state elsewhere: keep the copy, minus its credentials.
+                    remove = False
+                    for auth in root.rglob("auth.auto.tfvars"):
+                        auth.unlink(missing_ok=True)
+                    print(f"  {_red('KEPT')}  the champion checkout {root} (auth files removed): its Terraform "
+                          f"state could not be copied out ({exc}). Copy its envs back into {envs_dir}, then "
+                          "delete it.")
+            if remove:
                 shutil.rmtree(root, ignore_errors=True)
-            else:
-                # Its envs/ may hold the only Terraform state of live test resources.
-                print(f"  {_red('KEPT')}  the champion checkout {root}: copying its envs back to {envs_dir} "
-                      "failed, and it may hold the only Terraform state of this run's resources. "
-                      "Copy its envs dirs back by hand, then delete it.")
+            if kept:
+                print(f"  {_red('KEPT')}  this run's Terraform state in {kept}: copying the champion envs back "
+                      f"to {envs_dir} failed. Copy each <cloud>/envs/<env>/... state file there back into "
+                      f"{envs_dir}/<env>/ before any cleanup, then delete {kept}.")
 
 
 def _champion_release(env: str, checkout: ChampionCheckout) -> str:
@@ -7047,15 +7088,17 @@ def scenario_champion(
     created_groups: dict[str, str] = {}
     dev_space_id = ""
     resolved_wh = warehouse_id
-    _champion_phase(1, "setup — fixtures, groups, curated dev Genie agent, make setup, template")
-    # On the provisioned test envs, before they are copied into the customer checkout.
-    _preamble_cleanup(dev_env, prod_env, fresh_env=fresh_env)
+    # The checkout cleans up after itself; everything from the preamble on is inside the
+    # try, so its finally (teardown) runs whatever fails, the preamble included.
     with _champion_checkout() as checkout:
         dev_dir, prod_dir = ENVS_DIR / dev_env, ENVS_DIR / prod_env
         envs_rel = f"{checkout.cloud_dir.name}/envs"
         failure: BaseException | None = None
         try:
             # ── 1. Setup ─────────────────────────────────────────────────────────
+            _champion_phase(1, "setup — fixtures, groups, curated dev Genie agent, make setup, template")
+            # On the checkout's copy of the test envs; mirrored back with the rest.
+            _preamble_cleanup(dev_env, prod_env, fresh_env=fresh_env)
             # The governance lock lives in generated/, which preamble cleanup keeps.
             for env_dir in (dev_dir, prod_dir):
                 (env_dir / "generated" / ".governance.lock").unlink(missing_ok=True)

@@ -14,6 +14,8 @@ run release_gate's own checkout checks on it, as the real targets do first.
 import contextlib
 import json
 import os
+import re
+import stat
 import shlex
 import shutil
 import socket
@@ -45,7 +47,9 @@ DEV_TABLES = [f"dev_fin.finance.{t}" for t in rit.CHAMPION_TABLES]
 DEV_TABLES_SORTED = sorted(DEV_TABLES, key=str.lower)
 
 
-AUTH = 'databricks_workspace_host = ""\ndatabricks_client_id = "d0000000-0000-0000-0000-00000000d001"\n'
+SECRET = "test-only-client-secret"
+AUTH = ('databricks_workspace_host = ""\ndatabricks_client_id = "d0000000-0000-0000-0000-00000000d001"\n'
+        f'databricks_client_secret = "{SECRET}"\n')
 
 
 def _var(args, key):
@@ -84,8 +88,22 @@ class FakeMake:
         return subprocess.run(["git", "-C", str(env_dir), *args], capture_output=True, text=True,
                               check=True).stdout.strip()
 
+    def _nothing_secret_committed(self, args, env_dir):
+        """The scratch repo tracks no credentials, Terraform state or caches, or Genie ID markers."""
+        root = self._git(env_dir, "rev-parse", "--show-toplevel")
+        tracked = self._git(root, "ls-files").splitlines()
+        envs = [rel for rel in tracked if "/envs/" in f"/{rel}"]
+        assert envs, "envs/ is not committed"
+        bad = [rel for rel in envs if Path(rel).name == "auth.auto.tfvars" or ".tfstate" in Path(rel).name
+               or "/.terraform/" in f"/{rel}" or Path(rel).name.startswith(".genie_")]
+        assert not bad, f"make {' '.join(args)}: the champion checkout commits secrets or state: {bad}"
+        # They exist on disk, so the check above means they are ignored, not absent.
+        on_disk = [p.name for p in self.envs.rglob("*")]
+        assert "auth.auto.tfvars" in on_disk and "terraform.tfstate" in on_disk and ".terraform" in on_disk
+
     def _clean(self, args, env_dir):
         """release_gate.clean_check's exact test (checkout_status), on the real scratch repo."""
+        self._nothing_secret_committed(args, env_dir)
         status = release_gate.checkout_status(env_dir)
         assert status["clean_tree"], f"make {' '.join(args)}: the checkout is not clean: {status['dirty']}"
         assert status["commit"] == self._git(env_dir, "rev-parse", "HEAD")
@@ -116,6 +134,8 @@ class FakeMake:
             (env_dir / sub).mkdir(parents=True, exist_ok=True)
         if not (env_dir / "auth.auto.tfvars").exists():
             (env_dir / "auth.auto.tfvars").write_text(AUTH)
+        (env_dir / ".terraform").mkdir(exist_ok=True)  # terraform init's provider cache
+        (env_dir / ".terraform" / "terraform.tfstate").write_text("{}")
         if env_dir.name == "dev" and not (env_dir / "env.auto.tfvars").exists():
             # What make setup ENV=dev copies from the walkthrough (README Dev step 1).
             shutil.copy2(rit.DEV_TO_PROD_TEMPLATE, env_dir / "env.auto.tfvars")
@@ -279,6 +299,7 @@ class FakeMake:
 
     def _maintain(self, args, env_dir):
         # The real maintain_check: HEAD is the released commit, the tree is clean, the digests match.
+        self._nothing_secret_committed(args, env_dir)
         release_gate.maintain_check(env_dir, "prod")
         return self._done(args)
 
@@ -467,7 +488,7 @@ def test_the_scratch_checkout_is_removed_on_interrupt(champion, monkeypatch):
     assert "_teardown_data" in teardown  # teardown still ran
 
 
-def test_the_scratch_checkout_is_kept_when_its_state_cannot_be_copied_back(champion, monkeypatch, capsys):
+def test_a_failed_mirror_back_keeps_only_terraform_state(champion, monkeypatch, capsys):
     fake, envs, _waits, _teardown = champion
 
     def disk_full(*_a):
@@ -477,9 +498,45 @@ def test_the_scratch_checkout_is_kept_when_its_state_cannot_be_copied_back(champ
     with pytest.raises(OSError, match="No space left"):
         rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
     (checkout,) = fake.checkouts
-    assert (checkout.envs / "prod").is_dir()  # not deleted: it may hold the only Terraform state
-    assert f"KEPT  the champion checkout {checkout.root}" in capsys.readouterr().out.replace("\x1b[31m", "").replace("\x1b[0m", "")
+    assert not checkout.root.exists()  # the temp copy (auth files and all) is always removed
+    out = capsys.readouterr().out.replace("\x1b[31m", "").replace("\x1b[0m", "")
+    match = re.search(r"KEPT  this run's Terraform state in (\S+?):? ", out)
+    assert match, out
+    kept = Path(match.group(1))
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o700
+    files = sorted(str(p.relative_to(kept)) for p in kept.rglob("*") if p.is_file())
+    assert files, "no Terraform state was kept"
+    assert all(".tfstate" in Path(f).name for f in files), files
+    assert "aws/envs/prod/data_access/terraform.tfstate" in files
+    assert not any(".terraform/" in f for f in files)  # provider caches are not state
+    for path in kept.rglob("*"):
+        if path.is_file():
+            assert "auth.auto.tfvars" not in path.name and SECRET not in path.read_text()
     assert rit.ENVS_DIR == envs and rit._ACTIVE_CLOUD_ROOT is None
+    shutil.rmtree(kept)
+
+
+def test_mirror_back_keeps_the_provisioned_envs_terraform_cache(champion):
+    fake, envs, _waits, _teardown = champion
+    (envs / "dev" / ".terraform").mkdir()
+    (envs / "dev" / ".terraform" / "providers.marker").write_text("cached")
+    rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    assert (envs / "dev" / ".terraform" / "providers.marker").read_text() == "cached"
+    assert not (envs / "dev" / ".terraform" / "terraform.tfstate").exists()  # the scratch's cache stays behind
+
+
+def test_preamble_failure_still_runs_champion_teardown(champion, monkeypatch):
+    fake, envs, _waits, teardown = champion
+
+    def boom(*a, **k):
+        raise RuntimeError("preamble boom")
+
+    monkeypatch.setattr(rit, "_preamble_cleanup", boom)
+    with pytest.raises(RuntimeError, match="preamble boom"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    assert "_teardown_data" in teardown and "_delete_account_groups" in teardown
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()
 
 
 def test_the_rehearsed_commit_must_not_change_before_release_plan(champion, monkeypatch):
