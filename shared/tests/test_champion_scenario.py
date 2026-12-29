@@ -516,6 +516,103 @@ def test_a_failed_mirror_back_keeps_only_terraform_state(champion, monkeypatch, 
     shutil.rmtree(kept)
 
 
+def _kept_state_dir(out):
+    out = out.replace("\x1b[31m", "").replace("\x1b[0m", "")
+    match = re.search(r"KEPT  this run's Terraform state in (\S+?):? ", out)
+    assert match, out
+    return Path(match.group(1)), out
+
+
+def _assert_only_state(kept):
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o700
+    files = [p for p in kept.rglob("*") if p.is_file()]
+    assert files and all(".tfstate" in p.name for p in files), files
+    assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in files)
+    assert not any(".terraform" in p.relative_to(kept).parts for p in files)
+    assert all(SECRET not in p.read_text() for p in files)
+    return sorted(str(p.relative_to(kept)) for p in files)
+
+
+def _no_auth_anywhere(*roots):
+    for root in roots:
+        if root.exists():
+            assert not [p for p in root.rglob("auth.auto.tfvars")], root
+
+
+def test_when_mirror_back_and_the_state_copy_both_fail_the_state_is_moved_out(champion, monkeypatch, capsys):
+    fake, envs, _waits, _teardown = champion
+
+    def fail(*_a):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(rit, "_sync_envs_back", fail)
+    monkeypatch.setattr(rit, "_keep_terraform_state", fail)
+    with pytest.raises(OSError, match="No space left"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()  # the temp copy is removed, auth files and all
+    kept, out = _kept_state_dir(capsys.readouterr().out)
+    assert kept.parent == checkout.root.parent  # beside it: the same filesystem, so a rename
+    assert "aws/envs/prod/data_access/terraform.tfstate" in _assert_only_state(kept)
+    _no_auth_anywhere(kept, checkout.root.parent)
+    shutil.rmtree(kept)
+
+
+def test_a_state_copy_failing_midway_leaves_no_partial_copy(champion, monkeypatch, capsys):
+    fake, envs, _waits, _teardown = champion
+    real_copy2 = shutil.copy2
+
+    def disk_full_on_the_way_back(*_a):
+        calls = []
+
+        def copy2(*a, **k):  # the first state file copies, the second runs out of space
+            calls.append(a)
+            if len(calls) > 1:
+                raise OSError("No space left on device")
+            return real_copy2(*a, **k)
+
+        monkeypatch.setattr(rit.shutil, "copy2", copy2)
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(rit, "_sync_envs_back", disk_full_on_the_way_back)
+    with pytest.raises(OSError):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    (checkout,) = fake.checkouts
+    assert not checkout.root.exists()
+    kept, _out = _kept_state_dir(capsys.readouterr().out)
+    # Only the moved-state dir remains: the partial copy was removed.
+    leftovers = sorted(p for p in checkout.root.parent.iterdir() if p.name.startswith("genierails-champion-state-"))
+    assert leftovers == [kept]
+    assert len(_assert_only_state(kept)) >= 2
+    shutil.rmtree(kept)
+
+
+def test_when_a_state_file_cannot_be_moved_the_checkout_is_kept_without_auth(champion, monkeypatch, capsys):
+    fake, envs, _waits, _teardown = champion
+
+    def fail(*_a):
+        raise OSError("No space left on device")
+
+    def rename_fails(source, target):
+        raise OSError("Read-only file system")
+
+    monkeypatch.setattr(rit, "_sync_envs_back", fail)
+    monkeypatch.setattr(rit, "_keep_terraform_state", fail)
+    monkeypatch.setattr(rit, "_rename_state", rename_fails)
+    with pytest.raises(OSError, match="No space left"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    (checkout,) = fake.checkouts
+    out = capsys.readouterr().out.replace("\x1b[31m", "").replace("\x1b[0m", "")
+    assert checkout.root.exists()  # it still holds state that couldn't be moved
+    assert (checkout.envs / "prod" / "data_access" / "terraform.tfstate").is_file()
+    _no_auth_anywhere(checkout.root)
+    assert f"FAIL  could not move every Terraform state file out of the champion checkout; KEPT {checkout.root}" in out
+    assert "Read-only file system" in out
+    shutil.rmtree(checkout.root)
+    for leftover in checkout.root.parent.glob("genierails-champion-state-*"):
+        shutil.rmtree(leftover)
+
+
 def test_mirror_back_keeps_the_provisioned_envs_terraform_cache(champion):
     fake, envs, _waits, _teardown = champion
     (envs / "dev" / ".terraform").mkdir()
