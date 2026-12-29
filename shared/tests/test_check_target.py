@@ -1418,6 +1418,39 @@ def test_legacy_sample_state_under_shared_refuses_rehearse_clean_check(repo):
             "shared/examples/dev_to_prod/.dev_to_prod_sample_env.json") in status["dirty"]
 
 
+def _plant_state_files(repo, *defaults):
+    """Integration-test state at its default path(s), in a customer-shaped clone with the real root .gitignore."""
+    _vendor_shared(repo)
+    (repo / ".gitignore").write_text((repo / ".gitignore").read_text() + (ROOT / ".gitignore").read_text())
+    _commit(repo, "the GenieRails root .gitignore")
+    for default in defaults:
+        planted = repo / Path(default).relative_to(ROOT)
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_text('{"run_id": "abcdef123", "test_envs_dir": "/tmp/envs/test"}\n')
+        planted.chmod(0o600)
+
+
+@pytest.mark.skipif(bool(os.environ.get("_PARALLEL_STATE_FILE")), reason="needs the default state path")
+def test_provisioned_test_state_does_not_dirty_rehearse_clean_check(repo):
+    """provision_test_env.py's state at run_integration_tests' default path leaves rehearse's clean check passing."""
+    from shared.scripts import release_gate as rg
+    from scripts import run_integration_tests
+
+    _plant_state_files(repo, run_integration_tests.PROVISION_STATE_FILE)
+    assert _git(repo, "status", "--porcelain") == ""
+    status = rg.checkout_status(_envs(repo) / "dev")
+    assert status["clean_tree"] is True, status
+
+
+def test_parallel_test_state_does_not_dirty_rehearse_clean_check(repo):
+    from shared.scripts import release_gate as rg
+    from scripts import integration_state
+
+    _plant_state_files(repo, integration_state.state_file("aws", "suite-1", "champion"))
+    status = rg.checkout_status(_envs(repo) / "dev")
+    assert status["clean_tree"] is True, status
+
+
 @pytest.mark.parametrize("planted, pattern", [
     ("countries/ZZ.yaml", "ZZ.yaml\n"),             # r4 repro: load_country_overlays(["ZZ"]) reads it
     ("industries/zz.yaml", "zz.yaml\n"),

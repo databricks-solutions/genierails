@@ -917,8 +917,11 @@ def _load_catalog_storage_base_from_state(auth_cfg: dict) -> str | None:
         workspace_host = workspace_host[0] if workspace_host else ""
     workspace_host = str(workspace_host or "").strip().rstrip("/")
 
+    from scripts import integration_state
+
     for cloud in ("aws", "azure"):
-        state_path = SCRIPT_DIR / f".test_env_state.{cloud}.json"
+        # Moves an old shared/scripts/ state file into place first (both present: refused).
+        state_path = integration_state.migrate_legacy(integration_state.state_file(cloud))
         if not state_path.exists():
             continue
         try:

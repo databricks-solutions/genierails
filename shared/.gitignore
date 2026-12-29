@@ -5,6 +5,8 @@
 scripts/account-admin.env
 scripts/account-admin.env.*
 scripts/account-admin.*.env
+# Old location of the provisioned test-env state, kept ignored until the runners move it to the
+# repo-root .genierails-state/ (scripts/integration_state.py)
 scripts/.test_env_state.*.json
 
 # Terraform lock files

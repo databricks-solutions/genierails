@@ -143,6 +143,7 @@ from scripts.warehouse_utils import select_warehouse  # noqa: E402
 from scripts.run_ownership import (  # noqa: E402
     metastore_owned_by_run, owned_by_run, valid_run_suffix,
 )
+from scripts import integration_state  # noqa: E402
 
 # Force line-buffered stdout so that print() and subprocess output appear
 # in the correct order when the test runner is invoked with piped stdout.
@@ -165,6 +166,14 @@ CLOUD_ROOT  = Path(os.environ.get("CLOUD_ROOT", MODULE_ROOT.parent / _default_cl
 # changing it once in main() propagates everywhere.
 ENVS_DIR: Path | None = None
 
+# The cloud dir make runs in (_make's default cwd): this checkout's CLOUD_ROOT, or
+# while the champion scenario runs, its scratch customer checkout's (_champion_checkout).
+_ACTIVE_CLOUD_ROOT: Path | None = None
+
+
+def _active_cloud_root() -> Path:
+    return _ACTIVE_CLOUD_ROOT or CLOUD_ROOT
+
 
 def _genie_id_files(env_dir: Path, pattern: str) -> list[Path]:
     """The env's Genie ID files matching ``pattern``: in envs/<env>, or the state dir's records/."""
@@ -172,8 +181,10 @@ def _genie_id_files(env_dir: Path, pattern: str) -> list[Path]:
 
     return list(records_dir(Path(env_dir)).glob(pattern))
 
+# provision_test_env.py's state: the repo-root .genierails-state/ (scripts/integration_state.py),
+# never under shared/, where the clean check refuses it. _PARALLEL_STATE_FILE names another.
 _parallel_state = os.environ.get("_PARALLEL_STATE_FILE", "")
-PROVISION_STATE_FILE = Path(_parallel_state) if _parallel_state else SCRIPT_DIR / f".test_env_state.{_default_cloud}.json"
+PROVISION_STATE_FILE = Path(_parallel_state) if _parallel_state else integration_state.state_file(_default_cloud)
 
 # Catalog names (must match setup_test_data.py constants)
 DEV_FIN_CAT      = "dev_fin"
@@ -713,7 +724,7 @@ def _account_ops_lock(reason: str):
 
 def _make(
     *targets_and_vars: str,
-    cwd: Path = CLOUD_ROOT,
+    cwd: Path | None = None,
     check: bool = True,
     retries: int = 0,
     retry_delay_seconds: int = 0,
@@ -744,6 +755,7 @@ def _make(
     # Inject ENV_DIR overrides when using the provisioned test env directory.
     # The Makefile hardcodes MODULE_ROOT/envs/<ENV>; these overrides redirect
     # all file access to the isolated envs/test/<env>/ paths.
+    cwd = cwd or _active_cloud_root()
     injected: list[str] = []
     _default_envs = CLOUD_ROOT / "envs"
     if ENVS_DIR != _default_envs:
@@ -1477,8 +1489,72 @@ def _force_account_reapply(reason: str) -> None:
     print(f"  [PRE-APPLY] Cleared account apply fingerprints before {reason}")
 
 
-def _try_destroy(env: str) -> None:
-    """Destroy Terraform resources for env if state exists.
+# lifecycle.prevent_destroy (shared/modules/data_access/main.tf): deleting it
+# disables the catalog's classification scans, so `make destroy` refuses at plan
+# time while one is in state. Teardown forgets it instead (terraform state rm);
+# the config goes with its catalog when the test catalogs are dropped.
+CLASSIFICATION_CONFIG_TYPE = "databricks_data_classification_catalog_config"
+
+
+def _state_resource_addresses(state_path: Path, resource_type: str) -> list[str]:
+    """Terraform addresses of every managed ``resource_type`` instance in a local state file.
+
+    A missing file has none; one that isn't a readable JSON state raises (OSError/ValueError).
+    """
+    try:
+        text = Path(state_path).read_text()
+    except FileNotFoundError:
+        return []
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError(f"{state_path} is not a Terraform state (top-level JSON is not an object)")
+    addresses = []
+    for resource in data.get("resources") or []:
+        if resource.get("mode", "managed") != "managed" or resource.get("type") != resource_type:
+            continue
+        base = ".".join(filter(None, (resource.get("module"), resource_type, resource.get("name"))))
+        for instance in resource.get("instances") or []:
+            key = instance.get("index_key")
+            addresses.append(base if key is None else f"{base}[{json.dumps(key)}]")
+    return sorted(set(addresses))
+
+
+def _terraform_state_rm(env: str, layer: str, address: str) -> int:
+    """`terraform state rm` through the layer runner make uses (scripts/terraform_layer.sh)."""
+    layer_dir = ENVS_DIR / env / ("data_access" if layer == "data_access" else "")
+    shared = _active_cloud_root().parent / "shared"
+    result = subprocess.run(
+        [str(shared / "scripts" / "terraform_layer.sh"), layer, env, "state-rm", address],
+        cwd=_active_cloud_root(), stdout=None, stderr=subprocess.STDOUT, text=True,
+        env=dict(os.environ, LAYER_ENV_DIR=str(layer_dir), ENVS_DIR=str(ENVS_DIR)),
+    )
+    return result.returncode
+
+
+def _forget_classification_configs(env: str) -> bool:
+    """Remove env's data classification catalog configs from its data_access state.
+
+    So `make destroy` can run past their prevent_destroy. False when the state
+    can't be read or a removal failed (destroy will then refuse; the caller fails loudly).
+    """
+    state = ENVS_DIR / env / "data_access" / "terraform.tfstate"
+    try:
+        addresses = _state_resource_addresses(state, CLASSIFICATION_CONFIG_TYPE)
+    except (OSError, ValueError) as exc:
+        print(f"  {_red('FAIL')}  cannot read {state} for classification configs: {exc}")
+        return False
+    ok = True
+    for address in addresses:
+        print(f"  terraform state rm {address}  (prevent_destroy; it goes with its catalog)")
+        code = _terraform_state_rm(env, "data_access", address)
+        if code:
+            print(f"  {_red('FAIL')}  terraform state rm {address} failed (exit {code})")
+            ok = False
+    return ok
+
+
+def _try_destroy(env: str) -> bool:
+    """Destroy Terraform resources for env if state exists; False when that failed.
 
     Passes -lock=false so that a stale advisory lock left by a previously
     killed process does not block the cleanup.  Also passes -refresh=false
@@ -1486,6 +1562,12 @@ def _try_destroy(env: str) -> None:
     have already been deleted by a prior account-layer destroy — without this,
     data_access destroy can fail with "cannot read group" errors, leaving
     orphaned tag assignments that block subsequent applies.
+
+    Data classification catalog configs are first removed from state
+    (_forget_classification_configs): their prevent_destroy would otherwise
+    make every destroy of a classified env refuse at plan time. A failed
+    destroy is printed here; callers that must not leave resources behind
+    (champion teardown) fail on the returned False.
     """
     state    = ENVS_DIR / env / "terraform.tfstate"
     da_state = ENVS_DIR / env / "data_access" / "terraform.tfstate"
@@ -1493,20 +1575,29 @@ def _try_destroy(env: str) -> None:
         # Even if there is nothing to destroy, clear any stale fingerprint files
         # so the next apply is not skipped due to an outdated hash.
         _clear_apply_fingerprints(ENVS_DIR / env, ENVS_DIR / env / "data_access")
-        return
+        return True
     _step(f"Destroying {env} Terraform resources")
-    _make(f"destroy", f"ENV={env}", "DESTROY_FLAGS=-lock=false -refresh=false", check=False)
+    forgotten = _forget_classification_configs(env)
+    result = _make(f"destroy", f"ENV={env}", "DESTROY_FLAGS=-lock=false -refresh=false", check=False)
     _clear_apply_fingerprints(ENVS_DIR / env, ENVS_DIR / env / "data_access")
+    if result.returncode:
+        print(f"  {_red('FAIL')}  make destroy ENV={env} failed (exit {result.returncode}); "
+              f"its resources may still exist (state: {ENVS_DIR / env})")
+    return forgotten and result.returncode == 0
 
 
-def _try_destroy_account() -> None:
+def _try_destroy_account() -> bool:
     state = ENVS_DIR / "account" / "terraform.tfstate"
     if not state.exists():
         _clear_apply_fingerprints(ENVS_DIR / "account")
-        return
+        return True
     _step("Destroying account Terraform resources")
-    _make("destroy", "ENV=account", "DESTROY_FLAGS=-lock=false -refresh=false", check=False)
+    result = _make("destroy", "ENV=account", "DESTROY_FLAGS=-lock=false -refresh=false", check=False)
     _clear_apply_fingerprints(ENVS_DIR / "account")
+    if result.returncode:
+        print(f"  {_red('FAIL')}  make destroy ENV=account failed (exit {result.returncode}); "
+              f"its resources may still exist (state: {ENVS_DIR / 'account'})")
+    return result.returncode == 0
 
 
 # Cleanup ownership: account-scoped names (tag policy keys, group names) are
@@ -6429,18 +6520,239 @@ CHAMPION_SEED_TAGS = (
 )
 
 
+# make setup, generate and promote-to end by offering to commit envs/ (scripts/commit_envs.py).
+CHAMPION_AUTHORING = frozenset({"setup", "generate", "promote-to"})
+
+
 def _champion_make(*targets_and_vars: str, **kwargs) -> subprocess.CompletedProcess:
     """`make ...` from the cloud root with no test-only group/tag-key suffixing.
 
     The champion flow consumes pre-existing groups whose names are already
     unique, and its enforcement tag key (gr_treatment) must stay canonical so
     the production derive-assignments output matches the promoted masks.
+
+    The scenario commits envs/ itself (ChampionCheckout.commit), so the
+    authoring targets get COMMIT=0: they never ask (or wait on a terminal) to commit.
     """
+    if _make_targets(targets_and_vars) & CHAMPION_AUTHORING and not any(
+            v.startswith("COMMIT=") for v in targets_and_vars):
+        targets_and_vars = (*targets_and_vars, "COMMIT=0")
     return _make(*targets_and_vars, suffix_account_names=False, **kwargs)
 
 
+# ── The champion's customer-shaped checkout ──────────────────────────────────
+#
+# rehearse, release-plan and maintain read the commit, so they refuse a checkout
+# whose envs/ isn't committed or whose shared/ holds anything git doesn't track
+# (release_gate.py clean_check / provenance / maintain_check). GenieRails' own
+# .gitignore ignores envs/ and generated/, so the champion can't run in this
+# checkout. It runs in a scratch git repo shaped like a customer's: this
+# checkout's tracked files, committed, no remotes (local-main provenance), the
+# cloud .gitignore block `make setup GITIGNORE=customer` writes, and the test
+# envs copied in. The scenario commits envs/ before each command that reads the
+# commit, like a customer merging a PR (the e2e driver's local_merge).
+
+CHAMPION_CHECKOUT_ENVS = ("dev", "prod", "account")
+_CHAMPION_GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "genierails-champion", "GIT_AUTHOR_EMAIL": "genierails-champion@localhost",
+    "GIT_COMMITTER_NAME": "genierails-champion", "GIT_COMMITTER_EMAIL": "genierails-champion@localhost",
+}
+# Each manifest release may be one phase of several (release-plan again, then release).
+CHAMPION_MAX_RELEASE_PHASES = 8
+_ANOTHER_RELEASE_PHASE = re.compile(r"(?:Release phase applied|needs? another release-plan)", re.I)
+_MANIFEST_LINE = re.compile(r"(?m)Manifest \(immutable\):\s*(\S+)")
+
+
+class ChampionCheckout:
+    """A scratch customer checkout: ``root`` is its repo, ``cloud_dir`` its <cloud>/ folder."""
+
+    def __init__(self, root: Path, cloud: str):
+        self.root = Path(root)
+        self.cloud_dir = self.root / cloud
+        self.envs = self.cloud_dir / "envs"
+
+    def git(self, *args: str, check: bool = True, input: str | None = None) -> subprocess.CompletedProcess:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | _CHAMPION_GIT_IDENTITY
+        result = subprocess.run(
+            ["git", "-C", str(self.root), "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args],
+            capture_output=True, text=True, env=env, input=input,
+        )
+        if check and result.returncode:
+            raise RuntimeError(f"git {' '.join(args)} failed in {self.root}: "
+                               f"{(result.stderr or result.stdout).strip()}")
+        return result
+
+    def head(self) -> str:
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def status(self) -> list[str]:
+        """Every change git sees (tracked edits and untracked, not ignored, files)."""
+        out = self.git("status", "--porcelain", "--untracked-files=all").stdout
+        return [line for line in out.splitlines() if line.strip()]
+
+    def commit(self, message: str) -> str:
+        """Commit the authored <cloud>/ changes (envs/ and .gitignore), as a customer merges a PR; HEAD.
+
+        The cloud .gitignore block is refreshed first, so it lists every
+        deterministic env that exists now. Nothing changed: no commit.
+        """
+        block = subprocess.run(
+            [sys.executable, str(self.root / "shared" / "scripts" / "customer_gitignore.py"),
+             "--cloud-dir", str(self.cloud_dir), "--mode", "customer"],
+            capture_output=True, text=True,
+        )
+        if block.returncode:
+            raise RuntimeError(f"customer_gitignore.py failed in {self.cloud_dir}: {block.stdout}{block.stderr}")
+        self.git("add", "-A", "--", self.cloud_dir.name)
+        if self.git("diff", "--cached", "--quiet", check=False).returncode:
+            self.git("commit", "--quiet", "--no-verify", "-m", f"champion: {message}")
+            print(f"  Committed {self.cloud_dir.name}/ in the champion checkout: {message} ({self.head()[:12]})")
+        return self.head()
+
+    def require_clean(self, label: str) -> None:
+        dirty = self.status()
+        if dirty:
+            raise AssertionError(f"the champion checkout is not clean {label}:\n    " + "\n    ".join(dirty[:20]))
+
+    def require_same_tree(self, older: str, path: str, label: str) -> None:
+        """``path`` (repo-relative) is identical at HEAD and at ``older``."""
+        diff = self.git("diff", "--name-status", older, "HEAD", "--", path).stdout.strip()
+        if diff:
+            raise AssertionError(f"{path} changed since {older[:12]} ({label}):\n{diff}")
+
+
+def _copy_tracked_checkout(source_repo: Path, dest: Path) -> list[str]:
+    """Copy this checkout's tracked files, as they are on disk (local edits included, untracked
+    ones not); the repo-relative paths copied."""
+    listed = subprocess.run(["git", "-C", str(source_repo), "ls-files", "-z", "--cached"],
+                            capture_output=True, env={k: v for k, v in os.environ.items()
+                                                      if not k.startswith("GIT_")})
+    if listed.returncode:
+        raise RuntimeError(f"the champion scenario copies the GenieRails checkout's tracked files, but "
+                           f"{source_repo} is not a git checkout: {listed.stderr.decode(errors='replace')}")
+    copied = []
+    for rel in sorted(set(filter(None, listed.stdout.decode().split("\0")))):
+        source = source_repo / rel
+        if not (source.is_file() or source.is_symlink()):
+            continue  # deleted in the working tree
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target, follow_symlinks=False)
+        copied.append(rel)
+    return copied
+
+
+def _sync_envs_back(scratch_envs: Path, envs_dir: Path, names) -> None:
+    """Mirror the scratch env dirs back over ``envs_dir`` (Terraform state and all), so the
+    test envs record what the run left, exactly as a run in place would have."""
+    for name in names:
+        source, dest = scratch_envs / name, envs_dir / name
+        if not source.is_dir():
+            continue
+        staged = envs_dir / f".{name}.champion-sync-{os.getpid()}"
+        shutil.rmtree(staged, ignore_errors=True)
+        shutil.copytree(source, staged, symlinks=True, ignore=shutil.ignore_patterns(".terraform"))
+        if dest.is_symlink() or dest.is_file():
+            dest.unlink()
+        elif dest.exists():
+            shutil.rmtree(dest)
+        staged.rename(dest)
+
+
+@contextlib.contextmanager
+def _champion_checkout(envs=CHAMPION_CHECKOUT_ENVS, *, source_repo: Path | None = None,
+                       parent: Path | None = None):
+    """Run the champion in a scratch customer checkout; yield its ChampionCheckout.
+
+    While it is active, ENVS_DIR is the scratch <cloud>/envs and make runs in the
+    scratch <cloud>/ (_ACTIVE_CLOUD_ROOT); GENIERAILS_STATE_DIR is unset, so
+    receipts, manifests and Terraform state stay in the scratch checkout. The
+    named test env dirs are copied in first and mirrored back afterwards
+    (provisioned auth in, the run's state out, for the next run and teardown).
+    The scratch repo is always removed (on success, failure, Ctrl-C or SIGTERM)
+    once its env dirs are copied back; only if that copy fails is it kept, and
+    named, since it may hold the only Terraform state of live resources.
+    """
+    import signal
+    import tempfile
+
+    global ENVS_DIR, _ACTIVE_CLOUD_ROOT
+    if ENVS_DIR is None:
+        raise RuntimeError("ENVS_DIR is not resolved")
+    source_repo = Path(source_repo or MODULE_ROOT.parent)
+    envs_dir, cloud = Path(ENVS_DIR), CLOUD_ROOT.name
+    root = Path(tempfile.mkdtemp(prefix="genierails-champion-", dir=parent))
+    checkout = ChampionCheckout(root, cloud)
+    saved_envs, saved_cloud = ENVS_DIR, _ACTIVE_CLOUD_ROOT
+    saved_state_dir = os.environ.pop("GENIERAILS_STATE_DIR", None)
+    previous_term = None
+    if threading.current_thread() is threading.main_thread():
+        def _on_term(signum, _frame):
+            raise SystemExit(128 + signum)
+        previous_term = signal.signal(signal.SIGTERM, _on_term)
+    activated = False
+    try:
+        _step(f"Creating the champion's customer-shaped checkout: {root}")
+        copied = _copy_tracked_checkout(source_repo, root)
+        checkout.git("init", "--quiet", "-b", "main")
+        # Exactly the source's tracked set: some tracked files match .gitignore patterns
+        # (shared/treatment_config.json, examples' masking_functions.sql), so a plain add skips them.
+        checkout.git("add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul", input="\0".join(copied))
+        source_head = subprocess.run(["git", "-C", str(source_repo), "rev-parse", "--short=12", "HEAD"],
+                                     capture_output=True, text=True).stdout.strip() or "unknown"
+        checkout.git("commit", "--quiet", "--no-verify", "-m", f"GenieRails at {source_head} (tracked files)")
+        checkout.envs.mkdir(parents=True, exist_ok=True)
+        for name in envs:
+            if (envs_dir / name).is_dir():
+                shutil.copytree(envs_dir / name, checkout.envs / name,
+                                ignore=shutil.ignore_patterns(".terraform"))
+        checkout.commit("the customer .gitignore block")
+        ENVS_DIR, _ACTIVE_CLOUD_ROOT = checkout.envs, checkout.cloud_dir
+        activated = True
+        yield checkout
+    finally:
+        synced = not activated
+        try:
+            if activated:
+                _sync_envs_back(checkout.envs, envs_dir, envs)
+                synced = True
+        finally:
+            ENVS_DIR, _ACTIVE_CLOUD_ROOT = saved_envs, saved_cloud
+            if saved_state_dir is not None:
+                os.environ["GENIERAILS_STATE_DIR"] = saved_state_dir
+            if previous_term is not None:
+                signal.signal(signal.SIGTERM, previous_term)
+            if synced:
+                shutil.rmtree(root, ignore_errors=True)
+            else:
+                # Its envs/ may hold the only Terraform state of live test resources.
+                print(f"  {_red('KEPT')}  the champion checkout {root}: copying its envs back to {envs_dir} "
+                      "failed, and it may hold the only Terraform state of this run's resources. "
+                      "Copy its envs dirs back by hand, then delete it.")
+
+
+def _champion_release(env: str, checkout: ChampionCheckout) -> str:
+    """release-plan, then release its manifest, phase by phase until release completes; all output."""
+    outputs = []
+    for phase in range(1, CHAMPION_MAX_RELEASE_PHASES + 1):
+        checkout.require_clean(f"before make release-plan ENV={env} (phase {phase})")
+        plan = _champion_make("release-plan", f"ENV={env}", capture=True, retries=1, retry_delay_seconds=120)
+        manifests = _MANIFEST_LINE.findall(plan.stdout or "")
+        if not manifests:
+            raise AssertionError(f"make release-plan ENV={env} printed no 'Manifest (immutable):' path")
+        manifest = manifests[-1].strip("'\"")
+        result = _champion_make("release", f"ENV={env}", f"MANIFEST={manifest}", capture=True)
+        outputs.append(f"{plan.stdout or ''}\n{result.stdout or ''}")
+        if "=== Release complete" in (result.stdout or "") or not _ANOTHER_RELEASE_PHASE.search(outputs[-1]):
+            return "\n".join(outputs)
+    raise AssertionError(f"make release ENV={env} did not complete within {CHAMPION_MAX_RELEASE_PHASES} phases")
+
+
+CHAMPION_STEPS = 9
+
+
 def _champion_phase(number: int, title: str) -> None:
-    _banner(f"champion — step {number}/11: {title}")
+    _banner(f"champion — step {number}/{CHAMPION_STEPS}: {title}")
 
 
 def _load_tfvars(path: Path) -> dict:
@@ -6686,7 +6998,9 @@ def scenario_champion(
     """Dev → prod CHAMPION flow, driven only through the real make targets.
 
     Follows the Dev and Prod sections of shared/examples/dev_to_prod/README.md,
-    including the `make release` / `make maintain` steps:
+    including the `make release` / `make maintain` steps, in a scratch
+    customer-shaped checkout (_champion_checkout) that commits envs/ before each
+    command that reads the commit (rehearse, release-plan, maintain):
 
        1. Setup: dev_fin + prod_fin fixtures, two access-tier account groups,
           a curated dev Genie agent via the Genie API; make setup ENV=dev (it
@@ -6698,21 +7012,26 @@ def scenario_champion(
        3. make generate ENV=dev MODE=genie GENERATE_ARGS='--groups "..."' once;
           tables discovered from the agent alone; access_tier_groups persisted.
        4. make enable-classification ENV=dev (+ auto-tagging), wait for class.*.
-       5. make generate ENV=dev (no --groups); make rehearse ENV=dev (no
-          key flag: verify-access picks and saves verify_key_columns in dev).
+       5. make generate ENV=dev (no --groups); commit; make rehearse ENV=dev
+          (no key flag: verify-access picks a key per table; it prints rather
+          than saves them, and the tree stays the rehearsed commit).
        6. make setup ENV=prod; set its deployer, tiers and catalog_map; make
           promote-to ENV=prod; assert the promoted prod env and agent file
           (acl_groups seeded from dev); fill prod auth + sql_warehouse_id.
-       7. make enable-classification ENV=prod (+ auto-tagging), wait; make
-          release ENV=prod (no key flag); coverage check recorded
+       7. make enable-classification ENV=prod (+ auto-tagging), wait; commit
+          (dev's tree unchanged since its rehearsal); make release-plan ENV=prod
+          then make release ENV=prod MANIFEST=<it>, phase by phase (no key
+          flag); coverage check recorded
           as passed, prod Genie agent exists and exactly its acl_groups (of the
           run's groups) have CAN_RUN on it, verify-access ALL EFFECTIVE.
-       8. make maintain ENV=prod; the coverage check still passes.
-       9. Teardown (always, unless --keep-data).
+       8. make maintain ENV=prod from the released commit, clean; the
+          coverage check still passes.
+       9. Teardown (always, unless --keep-data): classification configs are
+          removed from state first (prevent_destroy), and a failed destroy
+          fails the scenario after the rest of teardown ran.
     """
     _banner("Scenario: champion — dev → prod CHAMPION flow (setup → release → maintain)")
     dev_env, prod_env = "dev", "prod"
-    dev_dir, prod_dir = ENVS_DIR / dev_env, ENVS_DIR / prod_env
     token = _TEST_SUFFIX or os.urandom(3).hex()
     # Most- to least-privileged. Created and deleted by explicit name
     # (created_groups); champion names are not suffix-swept by _force_delete_groups.
@@ -6728,220 +7047,275 @@ def scenario_champion(
     created_groups: dict[str, str] = {}
     dev_space_id = ""
     resolved_wh = warehouse_id
-    try:
-        # ── 1. Setup ─────────────────────────────────────────────────────────
-        _champion_phase(1, "setup — fixtures, groups, curated dev Genie agent, make setup, template")
-        _preamble_cleanup(dev_env, prod_env, fresh_env=fresh_env)
-        # The governance lock lives in generated/, which preamble cleanup keeps.
-        for env_dir in (dev_dir, prod_dir):
-            (env_dir / "generated" / ".governance.lock").unlink(missing_ok=True)
-            (env_dir / "data_access" / "discovered_uc_tables.auto.tfvars").unlink(missing_ok=True)
-            (env_dir / "env.auto.tfvars").unlink(missing_ok=True)
-            shutil.rmtree(env_dir / "agents", ignore_errors=True)
+    _champion_phase(1, "setup — fixtures, groups, curated dev Genie agent, make setup, template")
+    # On the provisioned test envs, before they are copied into the customer checkout.
+    _preamble_cleanup(dev_env, prod_env, fresh_env=fresh_env)
+    with _champion_checkout() as checkout:
+        dev_dir, prod_dir = ENVS_DIR / dev_env, ENVS_DIR / prod_env
+        envs_rel = f"{checkout.cloud_dir.name}/envs"
+        failure: BaseException | None = None
+        try:
+            # ── 1. Setup ─────────────────────────────────────────────────────────
+            # The governance lock lives in generated/, which preamble cleanup keeps.
+            for env_dir in (dev_dir, prod_dir):
+                (env_dir / "generated" / ".governance.lock").unlink(missing_ok=True)
+                (env_dir / "data_access" / "discovered_uc_tables.auto.tfvars").unlink(missing_ok=True)
+                (env_dir / "env.auto.tfvars").unlink(missing_ok=True)
+                shutil.rmtree(env_dir / "agents", ignore_errors=True)
 
-        _step("Creating dev_fin + prod_fin fixture catalogs (sensitive columns)")
-        resolved_wh = _setup_data(auth_file, "--prod", warehouse_id=warehouse_id) or warehouse_id
-        resolved_wh = _get_or_find_warehouse(auth_file, resolved_wh)
+            _step("Creating dev_fin + prod_fin fixture catalogs (sensitive columns)")
+            resolved_wh = _setup_data(auth_file, "--prod", warehouse_id=warehouse_id) or warehouse_id
+            resolved_wh = _get_or_find_warehouse(auth_file, resolved_wh)
 
-        _step(f"Creating access-tier account groups (IdP stand-ins): {tier_groups}")
-        _create_account_groups(auth_file, tier_groups, created_groups)
+            _step(f"Creating access-tier account groups (IdP stand-ins): {tier_groups}")
+            _create_account_groups(auth_file, tier_groups, created_groups)
 
-        _step("Creating the curated dev Genie agent via the Genie API")
-        dev_space_id = _create_genie_space_via_api(
-            auth_file, title=CHAMPION_SPACE_TITLE, tables=dev_tables, warehouse_id=resolved_wh,
-        )
-
-        _step("make setup ENV=dev")
-        _champion_make("setup", f"ENV={dev_env}")
-        # README Dev step 1: setup copied both templates; rename the agent file to the agent's name.
-        dev_env_file = dev_dir / "env.auto.tfvars"
-        seeded_agent = dev_dir / "agents" / SETUP_AGENT_FILE
-        for copied, template in ((dev_env_file, DEV_TO_PROD_TEMPLATE), (seeded_agent, DEV_TO_PROD_AGENT_TEMPLATE)):
-            if not copied.is_file() or copied.read_bytes() != template.read_bytes():
-                raise AssertionError(f"make setup ENV={dev_env} did not copy {template.name} to {copied}")
-        dev_agent_file = dev_dir / "agents" / f"{CHAMPION_AGENT}.auto.tfvars"
-        seeded_agent.rename(dev_agent_file)
-        print(f"  Renamed envs/{dev_env}/agents/{SETUP_AGENT_FILE} -> envs/{dev_env}/agents/{dev_agent_file.name}")
-
-        # ── 2. Negative: placeholder guard ───────────────────────────────────
-        _champion_phase(2, "negative — template placeholder must fail fast")
-        result = _champion_make(
-            "generate", f"ENV={dev_env}", "MODE=genie", check=False, capture=True,
-        )
-        _assert_make_refused(
-            result, ("<your-genie-space-id>", "with your Genie agent ID"),
-            "make generate ENV=dev MODE=genie with the template placeholder",
-        )
-        if (dev_dir / "data_access" / "discovered_uc_tables.auto.tfvars").exists():
-            raise AssertionError("placeholder run wrote discovered_uc_tables.auto.tfvars")
-
-        # Fill the deterministic champion templates before any credentialed/API work.
-        text = dev_agent_file.read_text()
-        for placeholder in ('"<your-genie-space-id>"', '"<group-that-may-run-the-agent>"'):
-            if text.count(placeholder) != 1:
-                raise AssertionError(f"agent template no longer has exactly one {placeholder} placeholder")
-        dev_agent_file.write_text(
-            text.replace('"<your-genie-space-id>"', f'"{dev_space_id}"')
-            .replace('"<group-that-may-run-the-agent>"', ", ".join(json.dumps(g) for g in acl_groups))
-            + f"name = {json.dumps(CHAMPION_SPACE_TITLE)}\n"
-        )
-        deployer = str(_load_tfvars(auth_file).get("databricks_client_id") or "")
-        if not deployer:
-            raise AssertionError(f"{auth_file} must set databricks_client_id for deterministic governance")
-        _set_tfvar(dev_env_file, "deployer_principal_id", json.dumps(deployer))
-        _set_tfvar(dev_env_file, "sql_warehouse_id", f'"{resolved_wh}"')
-        dev_cfg = _load_tfvars(dev_env_file)
-        if (dev_cfg.get("uc_tables") or any(s.get("uc_tables") for s in dev_cfg.get("genie_spaces", []))
-                or _load_tfvars(dev_agent_file).get("uc_tables")):
-            raise AssertionError("dev env must not declare uc_tables (ID-only discovery)")
-        if _load_tfvars(dev_agent_file).get("acl_groups") != acl_groups:
-            raise AssertionError(f"dev agent file must set acl_groups = {acl_groups!r}")
-
-        # ── 3. Import the agent; --groups once ───────────────────────────────
-        _champion_phase(3, "make generate ENV=dev MODE=genie --groups (once)")
-        _champion_make(
-            "generate", f"ENV={dev_env}", "MODE=genie",
-            f'GENERATE_ARGS=--groups "{groups_arg}"', retries=3,
-        )
-        discovered = dev_dir / "data_access" / "discovered_uc_tables.auto.tfvars"
-        _assert_file_exists(discovered, "tables discovered from the Genie agent alone")
-        found = set(_load_tfvars(discovered).get("discovered_uc_tables") or [])
-        if found != set(dev_tables):
-            raise AssertionError(f"discovered_uc_tables {sorted(found)} != agent tables {sorted(dev_tables)}")
-        print(f"  {_green('PASS')}  discovered_uc_tables == the agent's {len(dev_tables)} tables")
-        persisted = _load_tfvars(dev_env_file).get("access_tier_groups")
-        if persisted != tier_groups:
-            raise AssertionError(f"access_tier_groups not persisted in dev: {persisted!r} != {tier_groups!r}")
-        print(f"  {_green('PASS')}  access_tier_groups persisted in envs/{dev_env}/env.auto.tfvars")
-
-        # ── 4. Dev classification ────────────────────────────────────────────
-        _champion_phase(4, "make enable-classification ENV=dev + wait for class.* tags")
-        _enable_classification_with_auto_tagging(dev_env)
-        _wait_for_class_tags(auth_file, resolved_wh, DEV_FIN_CAT)
-
-        # ── 5. Draft rules + rehearse ────────────────────────────────────────
-        _champion_phase(5, "make generate ENV=dev (no --groups) + make rehearse ENV=dev")
-        _champion_make("generate", f"ENV={dev_env}", retries=3)
-        gen_abac = dev_dir / "generated" / "abac.auto.tfvars"
-        _assert_file_exists(gen_abac, "dev generated/abac.auto.tfvars")
-        for group in tier_groups:
-            _assert_contains(gen_abac, group, "persisted access tier used without --groups")
-        _assert_contains(gen_abac, "gr_treatment", "native-derived gr_treatment enforcement key")
-
-        result = _champion_make(
-            "rehearse", f"ENV={dev_env}", capture=True, retries=1, retry_delay_seconds=120,
-        )
-        _assert_output(result, "RESULT: ALL EFFECTIVE", "dev rehearse verify-access")
-        _assert_output(result, "[PASS] column-mask", "dev masking proven by effect")
-        if "business_access_enabled" in _load_tfvars(dev_env_file):
-            raise AssertionError("rehearse must not write the retired business_access_enabled in dev")
-        dev_keys = _load_tfvars(dev_env_file).get("verify_key_columns") or {}
-        if not dev_keys or not set(dev_keys) <= set(dev_tables):
-            raise AssertionError(
-                f"rehearse saved no proven per-table row-pairing keys for {dev_tables}: {dev_keys!r}")
-        print(f"  {_green('PASS')}  dev verify_key_columns saved after the pass: {dev_keys}")
-
-        # ── 6. Promote ───────────────────────────────────────────────────────
-        _champion_phase(6, f"make promote-to ENV=prod (catalog_map {catalog_map})")
-        _champion_make("setup", f"ENV={prod_env}")
-        prod_env_file = prod_dir / "env.auto.tfvars"
-        _set_tfvar(prod_env_file, "deployer_principal_id", json.dumps(deployer))
-        _set_tfvar(prod_env_file, "access_tier_groups", json.dumps(tier_groups))
-        _set_tfvar(prod_env_file, "catalog_map", f"{{ {json.dumps(DEV_FIN_CAT)} = {json.dumps(PROD_FIN_CAT)} }}")
-        _champion_make("promote-to", f"ENV={prod_env}")
-        prod_cfg = _load_tfvars(prod_env_file)
-        prod_agent_file = prod_dir / "agents" / f"{CHAMPION_AGENT}.auto.tfvars"
-        _assert_file_exists(prod_agent_file, "prod agent file seeded by promote-to")
-        prod_agent = _load_tfvars(prod_agent_file)
-        prod_capture = json.loads((prod_dir / "agents" / f"{CHAMPION_AGENT}.space.json").read_text())
-        captured = {t.get("identifier") for t in (prod_capture.get("data_sources") or {}).get("tables") or []}
-        checks = {
-            "access_tier_groups": prod_cfg.get("access_tier_groups") == tier_groups,
-            "remapped catalog": captured == set(prod_tables),
-            # Outside the catalog_map line promote-to saves, nothing names the dev catalog.
-            "no dev catalog": all(DEV_FIN_CAT not in line
-                                  for path in (prod_env_file, *sorted((prod_dir / "agents").iterdir()))
-                                  for line in path.read_text().splitlines() if not line.startswith("catalog_map")),
-            "verify_key_columns": prod_cfg.get("verify_key_columns") == {
-                table.replace(f"{DEV_FIN_CAT}.", f"{PROD_FIN_CAT}.", 1): key for table, key in dev_keys.items()},
-            "no business_access_enabled": "business_access_enabled" not in prod_cfg,
-            "acl_groups seeded from dev": prod_agent.get("acl_groups") == acl_groups,
-            "no committed prod agent ID": not prod_agent.get("genie_space_id"),
-        }
-        bad = [name for name, ok in checks.items() if not ok]
-        if bad:
-            raise AssertionError(f"promoted prod env is wrong ({bad}):\n{prod_env_file.read_text()}\n"
-                                 f"{prod_agent_file.read_text()}")
-        print(f"  {_green('PASS')}  prod env.auto.tfvars and agent file: {', '.join(checks)}")
-        expected_name = CHAMPION_SPACE_TITLE.replace(f"{DEV_FIN_CAT}.", f"{PROD_FIN_CAT}.")
-        if prod_agent.get("name") != expected_name:
-            raise AssertionError(
-                f"promoted Genie agent name {prod_agent.get('name')!r} != {expected_name!r} "
-                "(must be renamed like the remapped catalog)"
+            _step("Creating the curated dev Genie agent via the Genie API")
+            dev_space_id = _create_genie_space_via_api(
+                auth_file, title=CHAMPION_SPACE_TITLE, tables=dev_tables, warehouse_id=resolved_wh,
             )
-        print(f"  {_green('PASS')}  prod Genie agent renamed to {expected_name!r}")
 
-        _step("Filling prod auth (same workspace/SP) and sql_warehouse_id")
-        _copy_auth(dev_env, prod_env)
-        _set_tfvar(prod_env_file, "sql_warehouse_id", f'"{resolved_wh}"')
+            _step("make setup ENV=dev")
+            _champion_make("setup", f"ENV={dev_env}")
+            # README Dev step 1: setup copied both templates; rename the agent file to the agent's name.
+            dev_env_file = dev_dir / "env.auto.tfvars"
+            seeded_agent = dev_dir / "agents" / SETUP_AGENT_FILE
+            for copied, template in ((dev_env_file, DEV_TO_PROD_TEMPLATE), (seeded_agent, DEV_TO_PROD_AGENT_TEMPLATE)):
+                if not copied.is_file() or copied.read_bytes() != template.read_bytes():
+                    raise AssertionError(f"make setup ENV={dev_env} did not copy {template.name} to {copied}")
+            dev_agent_file = dev_dir / "agents" / f"{CHAMPION_AGENT}.auto.tfvars"
+            seeded_agent.rename(dev_agent_file)
+            print(f"  Renamed envs/{dev_env}/agents/{SETUP_AGENT_FILE} -> envs/{dev_env}/agents/{dev_agent_file.name}")
 
-        # ── 7. Prod classification + unified release ─────────────────────────
-        _champion_phase(7, "make enable-classification ENV=prod + wait; make release ENV=prod")
-        _enable_classification_with_auto_tagging(prod_env)
-        _wait_for_class_tags(auth_file, resolved_wh, PROD_FIN_CAT)
-        _force_account_reapply("champion prod release")
-        lock = prod_dir / "generated" / ".governance.lock"
-        result = _champion_make(
-            "release", f"ENV={prod_env}", capture=True, retries=1, retry_delay_seconds=120,
-        )
-        _assert_output(result, "=== Release complete (prod) ===", "release completed")
-        _assert_output(result, "RESULT: ALL EFFECTIVE", "prod verify-access")
-        _assert_output(result, "[PASS] column-mask", "prod masked for unprivileged, raw for authorized")
-        if "business_access_enabled" in _load_tfvars(prod_env_file):
-            raise AssertionError("release wrote the retired business_access_enabled")
-        prod_ids = sorted(prod_dir.glob(".genie_space_id*"))
-        if not prod_ids:
-            raise AssertionError("release created no prod Genie agent (.genie_space_id_* missing)")
-        prod_space_id = prod_ids[0].read_text().strip()
-        space = _get_genie_space_via_api(auth_file, prod_space_id)
-        if space.get("space_id") != prod_space_id or prod_space_id == dev_space_id:
-            raise AssertionError(f"prod Genie agent {prod_space_id} not found via the Genie API: {space}")
-        print(f"  {_green('PASS')}  prod Genie agent exists: {prod_space_id} ({space.get('title')})")
-        # CAN_RUN comes only from acl_groups: of this run's groups, exactly those.
-        can_run = _get_genie_space_acl_groups(auth_file, prod_space_id) & set(tier_groups)
-        if can_run != set(acl_groups):
-            raise AssertionError(f"prod CAN_RUN {sorted(can_run)} != acl_groups {sorted(acl_groups)}")
-        print(f"  {_green('PASS')}  prod CAN_RUN is exactly acl_groups: {sorted(acl_groups)}")
-        if lock.exists():
-            raise AssertionError(f"release left {lock} behind")
+            # ── 2. Negative: placeholder guard ───────────────────────────────────
+            _champion_phase(2, "negative — template placeholder must fail fast")
+            result = _champion_make(
+                "generate", f"ENV={dev_env}", "MODE=genie", check=False, capture=True,
+            )
+            _assert_make_refused(
+                result, ("<your-genie-space-id>", "with your Genie agent ID"),
+                "make generate ENV=dev MODE=genie with the template placeholder",
+            )
+            if (dev_dir / "data_access" / "discovered_uc_tables.auto.tfvars").exists():
+                raise AssertionError("placeholder run wrote discovered_uc_tables.auto.tfvars")
 
-        # ── 8. Maintain ──────────────────────────────────────────────────────
-        _champion_phase(8, "make maintain ENV=prod")
-        _champion_make("maintain", f"ENV={prod_env}")
-        if "business_access_enabled" in _load_tfvars(prod_env_file):
-            raise AssertionError("maintain wrote the retired business_access_enabled")
-        if lock.exists():
-            raise AssertionError(f"maintain left {lock} behind")
+            # Fill the deterministic champion templates before any credentialed/API work.
+            text = dev_agent_file.read_text()
+            for placeholder in ('"<your-genie-space-id>"', '"<group-that-may-run-the-agent>"'):
+                if text.count(placeholder) != 1:
+                    raise AssertionError(f"agent template no longer has exactly one {placeholder} placeholder")
+            dev_agent_file.write_text(
+                text.replace('"<your-genie-space-id>"', f'"{dev_space_id}"')
+                .replace('"<group-that-may-run-the-agent>"', ", ".join(json.dumps(g) for g in acl_groups))
+                + f"name = {json.dumps(CHAMPION_SPACE_TITLE)}\n"
+            )
+            deployer = str(_load_tfvars(auth_file).get("databricks_client_id") or "")
+            if not deployer:
+                raise AssertionError(f"{auth_file} must set databricks_client_id for deterministic governance")
+            _set_tfvar(dev_env_file, "deployer_principal_id", json.dumps(deployer))
+            _set_tfvar(dev_env_file, "sql_warehouse_id", f'"{resolved_wh}"')
+            dev_cfg = _load_tfvars(dev_env_file)
+            if (dev_cfg.get("uc_tables") or any(s.get("uc_tables") for s in dev_cfg.get("genie_spaces", []))
+                    or _load_tfvars(dev_agent_file).get("uc_tables")):
+                raise AssertionError("dev env must not declare uc_tables (ID-only discovery)")
+            if _load_tfvars(dev_agent_file).get("acl_groups") != acl_groups:
+                raise AssertionError(f"dev agent file must set acl_groups = {acl_groups!r}")
 
-        print(f"\n  {_green(_bold('PASSED'))}  champion")
-    finally:
-        # ── 9. Teardown ──────────────────────────────────────────────────────
-        _champion_phase(9, "teardown")
-        if keep_data:
-            print(f"  {_yellow('KEEP')}  --keep-data: leaving envs, catalogs, groups and "
-                  f"Genie agent {dev_space_id or '(none)'} in place")
-        else:
-            # Tag policies are removed only by destroying this run's own
-            # account-layer Terraform state; any it leaves behind are reported.
-            _try_destroy(prod_env)
-            _try_destroy(dev_env)
-            _try_destroy_account()
-            _report_leftover_tag_policies()
-            if dev_space_id:
-                _delete_genie_space_via_api(auth_file, dev_space_id)
-            _delete_account_groups(auth_file, created_groups)
-            _teardown_data("--teardown", "--teardown-prod", auth_file=auth_file,
-                           warehouse_id=resolved_wh)
+            # ── 3. Import the agent; --groups once ───────────────────────────────
+            _champion_phase(3, "make generate ENV=dev MODE=genie --groups (once)")
+            _champion_make(
+                "generate", f"ENV={dev_env}", "MODE=genie",
+                f'GENERATE_ARGS=--groups "{groups_arg}"', retries=3,
+            )
+            discovered = dev_dir / "data_access" / "discovered_uc_tables.auto.tfvars"
+            _assert_file_exists(discovered, "tables discovered from the Genie agent alone")
+            found = set(_load_tfvars(discovered).get("discovered_uc_tables") or [])
+            if found != set(dev_tables):
+                raise AssertionError(f"discovered_uc_tables {sorted(found)} != agent tables {sorted(dev_tables)}")
+            print(f"  {_green('PASS')}  discovered_uc_tables == the agent's {len(dev_tables)} tables")
+            persisted = _load_tfvars(dev_env_file).get("access_tier_groups")
+            if persisted != tier_groups:
+                raise AssertionError(f"access_tier_groups not persisted in dev: {persisted!r} != {tier_groups!r}")
+            print(f"  {_green('PASS')}  access_tier_groups persisted in envs/{dev_env}/env.auto.tfvars")
+
+            # ── 4. Dev classification ────────────────────────────────────────────
+            _champion_phase(4, "make enable-classification ENV=dev + wait for class.* tags")
+            _enable_classification_with_auto_tagging(dev_env)
+            _wait_for_class_tags(auth_file, resolved_wh, DEV_FIN_CAT)
+
+            # ── 5. Draft rules + rehearse ────────────────────────────────────────
+            _champion_phase(5, "make generate ENV=dev (no --groups) + make rehearse ENV=dev")
+            _champion_make("generate", f"ENV={dev_env}", retries=3)
+            gen_abac = dev_dir / "generated" / "abac.auto.tfvars"
+            _assert_file_exists(gen_abac, "dev generated/abac.auto.tfvars")
+            for group in tier_groups:
+                _assert_contains(gen_abac, group, "persisted access tier used without --groups")
+            _assert_contains(gen_abac, "gr_treatment", "native-derived gr_treatment enforcement key")
+
+            # rehearse reads the commit (clean check, receipt): commit what dev authored, as in a PR.
+            rehearsed = checkout.commit("dev: setup, agent, generated rules")
+            result = _champion_make(
+                "rehearse", f"ENV={dev_env}", capture=True, retries=1, retry_delay_seconds=120,
+            )
+            _assert_output(result, "RESULT: ALL EFFECTIVE", "dev rehearse verify-access")
+            _assert_output(result, "[PASS] column-mask", "dev masking proven by effect")
+            if "business_access_enabled" in _load_tfvars(dev_env_file):
+                raise AssertionError("rehearse must not write the retired business_access_enabled in dev")
+            # Applying commands never edit committed files (deterministic: verify-access
+            # prints the keys it proved instead of saving them), so the tree is still the
+            # rehearsed commit, and promote-to and release-plan read exactly what dev proved.
+            checkout.require_clean("after make rehearse ENV=dev (it must not edit committed files)")
+            dev_keys = _load_tfvars(dev_env_file).get("verify_key_columns") or {}
+            if not set(dev_keys) <= set(dev_tables):
+                raise AssertionError(f"dev verify_key_columns name tables outside {dev_tables}: {dev_keys!r}")
+            print(f"  {_green('PASS')}  dev rehearsed at {rehearsed[:12]}; the checkout is still clean")
+
+            # ── 6. Promote ───────────────────────────────────────────────────────
+            _champion_phase(6, f"make promote-to ENV=prod (catalog_map {catalog_map})")
+            _champion_make("setup", f"ENV={prod_env}")
+            prod_env_file = prod_dir / "env.auto.tfvars"
+            _set_tfvar(prod_env_file, "deployer_principal_id", json.dumps(deployer))
+            _set_tfvar(prod_env_file, "access_tier_groups", json.dumps(tier_groups))
+            _set_tfvar(prod_env_file, "catalog_map", f"{{ {json.dumps(DEV_FIN_CAT)} = {json.dumps(PROD_FIN_CAT)} }}")
+            _champion_make("promote-to", f"ENV={prod_env}")
+            prod_cfg = _load_tfvars(prod_env_file)
+            prod_agent_file = prod_dir / "agents" / f"{CHAMPION_AGENT}.auto.tfvars"
+            _assert_file_exists(prod_agent_file, "prod agent file seeded by promote-to")
+            prod_agent = _load_tfvars(prod_agent_file)
+            prod_capture = json.loads((prod_dir / "agents" / f"{CHAMPION_AGENT}.space.json").read_text())
+            captured = {t.get("identifier") for t in (prod_capture.get("data_sources") or {}).get("tables") or []}
+            checks = {
+                "access_tier_groups": prod_cfg.get("access_tier_groups") == tier_groups,
+                "remapped catalog": captured == set(prod_tables),
+                # Outside the catalog_map line promote-to saves, nothing names the dev catalog.
+                "no dev catalog": all(DEV_FIN_CAT not in line
+                                      for path in (prod_env_file, *sorted((prod_dir / "agents").iterdir()))
+                                      for line in path.read_text().splitlines() if not line.startswith("catalog_map")),
+                "verify_key_columns": (prod_cfg.get("verify_key_columns") or {}) == {
+                    table.replace(f"{DEV_FIN_CAT}.", f"{PROD_FIN_CAT}.", 1): key for table, key in dev_keys.items()},
+                "no business_access_enabled": "business_access_enabled" not in prod_cfg,
+                "acl_groups seeded from dev": prod_agent.get("acl_groups") == acl_groups,
+                "no committed prod agent ID": not prod_agent.get("genie_space_id"),
+            }
+            bad = [name for name, ok in checks.items() if not ok]
+            if bad:
+                raise AssertionError(f"promoted prod env is wrong ({bad}):\n{prod_env_file.read_text()}\n"
+                                     f"{prod_agent_file.read_text()}")
+            print(f"  {_green('PASS')}  prod env.auto.tfvars and agent file: {', '.join(checks)}")
+            expected_name = CHAMPION_SPACE_TITLE.replace(f"{DEV_FIN_CAT}.", f"{PROD_FIN_CAT}.")
+            if prod_agent.get("name") != expected_name:
+                raise AssertionError(
+                    f"promoted Genie agent name {prod_agent.get('name')!r} != {expected_name!r} "
+                    "(must be renamed like the remapped catalog)"
+                )
+            print(f"  {_green('PASS')}  prod Genie agent renamed to {expected_name!r}")
+
+            _step("Filling prod auth (same workspace/SP) and sql_warehouse_id")
+            _copy_auth(dev_env, prod_env)
+            _set_tfvar(prod_env_file, "sql_warehouse_id", f'"{resolved_wh}"')
+
+            # ── 7. Prod classification + unified release ─────────────────────────
+            _champion_phase(7, "make enable-classification ENV=prod + wait; make release-plan + release ENV=prod")
+            _enable_classification_with_auto_tagging(prod_env)
+            _wait_for_class_tags(auth_file, resolved_wh, PROD_FIN_CAT)
+            _force_account_reapply("champion prod release")
+            lock = prod_dir / "generated" / ".governance.lock"
+            # release-plan reads the commit (clean check, provenance on local main, dev's
+            # rehearsal reused while dev's inputs are unchanged): commit what prod authored.
+            checkout.commit("prod: setup, promote-to, classification")
+            checkout.require_same_tree(rehearsed, f"{envs_rel}/{dev_env}",
+                                       f"release-plan must release what make rehearse ENV={dev_env} proved")
+            result = subprocess.CompletedProcess(["make", "release", f"ENV={prod_env}"], 0,
+                                                 stdout=_champion_release(prod_env, checkout))
+            released = checkout.head()
+            _assert_output(result, "=== Release complete (prod) ===", "release completed")
+            _assert_output(result, "RESULT: ALL EFFECTIVE", "prod verify-access")
+            _assert_output(result, "[PASS] column-mask", "prod masked for unprivileged, raw for authorized")
+            if "business_access_enabled" in _load_tfvars(prod_env_file):
+                raise AssertionError("release wrote the retired business_access_enabled")
+            prod_ids = sorted(prod_dir.glob(".genie_space_id*"))
+            if not prod_ids:
+                raise AssertionError("release created no prod Genie agent (.genie_space_id_* missing)")
+            prod_space_id = prod_ids[0].read_text().strip()
+            space = _get_genie_space_via_api(auth_file, prod_space_id)
+            if space.get("space_id") != prod_space_id or prod_space_id == dev_space_id:
+                raise AssertionError(f"prod Genie agent {prod_space_id} not found via the Genie API: {space}")
+            print(f"  {_green('PASS')}  prod Genie agent exists: {prod_space_id} ({space.get('title')})")
+            # CAN_RUN comes only from acl_groups: of this run's groups, exactly those.
+            can_run = _get_genie_space_acl_groups(auth_file, prod_space_id) & set(tier_groups)
+            if can_run != set(acl_groups):
+                raise AssertionError(f"prod CAN_RUN {sorted(can_run)} != acl_groups {sorted(acl_groups)}")
+            print(f"  {_green('PASS')}  prod CAN_RUN is exactly acl_groups: {sorted(acl_groups)}")
+            if lock.exists():
+                raise AssertionError(f"release left {lock} behind")
+
+            # ── 8. Maintain ──────────────────────────────────────────────────────
+            _champion_phase(8, "make maintain ENV=prod")
+            # maintain runs only from the released commit, clean, with matching digests.
+            checkout.require_clean(f"before make maintain ENV={prod_env}")
+            if checkout.head() != released:
+                raise AssertionError(f"HEAD {checkout.head()[:12]} is not the released commit {released[:12]}")
+            _champion_make("maintain", f"ENV={prod_env}")
+            checkout.require_clean(f"after make maintain ENV={prod_env} (it must not edit committed files)")
+            if "business_access_enabled" in _load_tfvars(prod_env_file):
+                raise AssertionError("maintain wrote the retired business_access_enabled")
+            if lock.exists():
+                raise AssertionError(f"maintain left {lock} behind")
+
+            print(f"\n  {_green(_bold('PASSED'))}  champion")
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            # ── 9. Teardown ──────────────────────────────────────────────────
+            _champion_phase(9, "teardown")
+            if keep_data:
+                print(f"  {_yellow('KEEP')}  --keep-data: leaving envs, catalogs, groups and "
+                      f"Genie agent {dev_space_id or '(none)'} in place")
+            else:
+                failures = _champion_teardown(auth_file, dev_env, prod_env, dev_space_id,
+                                              created_groups, resolved_wh)
+                if failures:
+                    message = ("champion teardown failed: " + "; ".join(failures)
+                               + ". Live resources may remain; their Terraform state is kept in the test "
+                               "envs dir for the next run's cleanup or a manual make destroy.")
+                    bar = "!" * 72
+                    print(f"\n{bar}\n  {_red('TEARDOWN FAILED')}: {message}\n{bar}")
+                    if failure is None:
+                        raise AssertionError(message)
+                    if hasattr(failure, "add_note"):
+                        failure.add_note(message)
+
+
+def _champion_teardown(auth_file: Path, dev_env: str, prod_env: str, dev_space_id: str,
+                       created_groups: dict[str, str], warehouse_id: str) -> list[str]:
+    """Every champion teardown step, each attempted even when an earlier one failed; what failed.
+
+    Tag policies are removed only by destroying this run's own account-layer
+    Terraform state; any it leaves behind are reported.
+    """
+    failures: list[str] = []
+
+    def attempt(label: str, step: Callable, *args, **kwargs) -> None:
+        try:
+            ok = step(*args, **kwargs)
+        except Exception as exc:  # keep going: the rest of teardown still runs
+            print(f"  {_red('FAIL')}  teardown: {label}: {exc}")
+            failures.append(f"{label} ({exc})")
+            return
+        if ok is False:
+            failures.append(label)
+
+    attempt(f"make destroy ENV={prod_env}", _try_destroy, prod_env)
+    attempt(f"make destroy ENV={dev_env}", _try_destroy, dev_env)
+    attempt("make destroy ENV=account", _try_destroy_account)
+    attempt("leftover tag policy report", _report_leftover_tag_policies)
+    if dev_space_id:
+        attempt(f"delete Genie agent {dev_space_id}", _delete_genie_space_via_api, auth_file, dev_space_id)
+    attempt("delete account groups", _delete_account_groups, auth_file, created_groups)
+    attempt("drop test catalogs", _teardown_data, "--teardown", "--teardown-prod", auth_file=auth_file,
+            warehouse_id=warehouse_id)
+    return failures
 
 
 # ---------------------------------------------------------------------------
@@ -7193,6 +7567,12 @@ def main() -> None:
     _state: dict = {}
     _state_envs: Path | None = None
     _state_error = ""
+    try:
+        # A state file at the old shared/scripts/ location moves here once; both refuses.
+        integration_state.migrate_legacy(PROVISION_STATE_FILE)
+    except integration_state.StateMigrationError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(2)
     if PROVISION_STATE_FILE.exists() and not PROVISION_STATE_FILE.is_file():
         _state_error = "path exists but is not a file"
     elif PROVISION_STATE_FILE.is_file():

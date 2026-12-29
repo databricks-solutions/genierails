@@ -294,7 +294,10 @@ This will:
 6. Create an **External Location** so catalogs can be created without a metastore root.
 7. Set the SP as **metastore admin** and **workspace admin**.
 8. Write `auth.auto.tfvars` for all env directories (`dev`, `bu2`, `prod`, `account`).
-9. Save a state file (`scripts/.test_env_state.json`) for teardown.
+9. Save a state file (`.genierails-state/test_env_state.<cloud>.json` at the repo root, git-ignored) for teardown.
+   It stays out of `shared/`: the clean check of `make rehearse` and `make release-plan` refuses any
+   ignored file there. A state file at the old `shared/scripts/.test_env_state.<cloud>.json` is moved
+   on first use; if both exist, the runners refuse until you keep one.
 
 Workspace provisioning typically takes **10–15 minutes**.
 
@@ -372,7 +375,7 @@ This deletes cloud-specific resources, the workspace, metastore (and all catalog
 | **aus-bank-demo** | — | Australian bank demo — **legacy** LLM-overlay demo (ANZ + financial\_services, import + promote with `dev_bank`→`prod_bank` catalog remap) |
 | **india-bank-demo** | — | India bank demo — **legacy** LLM-overlay demo (IN + financial\_services, Aadhaar/PAN/GSTIN/UPI masking, import + promote with `dev_lakshmi`→`prod_lakshmi`) |
 | **asean-bank-demo** | — | ASEAN bank demo — **legacy** LLM-overlay demo (SEA + financial\_services, 6 nullable national ID columns, multi-currency, import + promote with `dev_asean_bank`→`prod_asean_bank`) |
-| **champion** | [dev\_to\_prod walkthrough](../examples/dev_to_prod/README.md) | The dev → prod champion flow run through the real `make` targets: import by ID, pass `--groups` once, classify, `rehearse`, `promote`, unified `release`, then `maintain`. It also checks the template placeholder is refused. If native auto-tagging has not tagged the tables in time (`CHAMPION_CLASS_TAG_TIMEOUT`, default 1800s), the scenario fails, unless `CHAMPION_SEED_CLASS_TAGS=1` is set to seed the `class.*` tags directly. |
+| **champion** | [dev\_to\_prod walkthrough](../examples/dev_to_prod/README.md) | The dev → prod champion flow run through the real `make` targets: import by ID, pass `--groups` once, classify, `rehearse`, `promote`, `release-plan` + `release` (phase by phase), then `maintain`. It also checks the template placeholder is refused. Because `rehearse`, `release-plan` and `maintain` refuse a checkout whose `envs/` isn't committed, it runs in a temporary customer-shaped git checkout (this checkout's tracked files, the `GITIGNORE=customer` block, no remotes) and commits `envs/` before each of them; the test env dirs are copied in and mirrored back, and the temporary checkout is always removed. Teardown removes data classification catalog configs (`prevent_destroy`) from state before `make destroy`; a failed destroy fails the scenario. If native auto-tagging has not tagged the tables in time (`CHAMPION_CLASS_TAG_TIMEOUT`, default 1800s), the scenario fails, unless `CHAMPION_SEED_CLASS_TAGS=1` is set to seed the `class.*` tags directly. |
 
 ---
 
@@ -1046,7 +1049,7 @@ run's log (`Run ID suffix for account-level names: _<suffix>`).
 After manually cleaning up, remove the stale state file so subsequent runs start clean:
 
 ```bash
-rm -f scripts/.test_env_state.json
+rm -f .genierails-state/test_env_state.<cloud>.json   # from the repo root, e.g. test_env_state.aws.json
 ```
 
 ---

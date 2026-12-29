@@ -26,7 +26,8 @@ masking_functions.sql
 # User-created environment directories
 envs/
 
-# Rehearse/release receipts and release manifests (unless GENIERAILS_STATE_DIR is set)
+# Rehearse/release receipts and release manifests (unless GENIERAILS_STATE_DIR is set), and at the
+# repo root the integration-test provisioned state (test_env_state.<cloud>*.json)
 .genierails-state/
 
 # Dev-to-prod sample ownership record (per-clone runtime state)
