@@ -1,6 +1,8 @@
 import importlib.util
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +12,9 @@ import hcl2
 import pytest
 
 from tests.terraform_helpers import (
+    OFFLINE_MARKERS,
+    required,
+    session_plugin_cache,
     shared_copy,
     skip_if_providers_unavailable,
     tf,
@@ -118,8 +123,156 @@ def test_enable_classification_target_is_a_classification_only_apply():
     assert "validate_classification_config.py" in body
     assert "-target=module.data_access.databricks_data_classification_catalog_config.classification" in body
     assert "abac.auto.tfvars" not in body
-    assert "masking_functions.sql" not in body
     assert "_apply-layer" not in body
+    # The masking SQL stand-in is for the import alone, and only while the file is missing.
+    assert body.count("masking_sql_file=/dev/null") == 1
+    assert 'if [ ! -e "$(ENV_DIR)/$(DATA_ACCESS_SUBDIR)/masking_functions.sql" ]' in body
+    apply = body[body.index('"$(ROOT_RUNNER)" data_access "$(ENV)" apply'):]
+    assert "masking_sql" not in apply
+
+
+REPO = SHARED.parent
+CLASSIFICATION_ADDRESS = (
+    'module.data_access.databricks_data_classification_catalog_config.classification["fresh_catalog"]'
+)
+# prepare_classification_config.py reads the live catalog config (Databricks
+# API); this stand-in reports fresh_catalog as existing, so make imports it.
+PREPARE_STUB = '''import pathlib, sys
+out = pathlib.Path(sys.argv[1]) / "data_access" / "classification.auto.tfvars"
+out.write_text('classification_existing_schemas = { fresh_catalog = ["agent"] }\\n'
+               'classification_all_schemas = []\\n'
+               'classification_existing_auto_tag_configs = {}\\n')
+print("fresh_catalog")
+'''
+# Nothing in auth resolves: .invalid never does, so no call reaches an account.
+OFFLINE_AUTH = '''databricks_account_id     = "account"
+databricks_workspace_host = "https://example.invalid"
+databricks_workspace_id   = "123"
+databricks_client_id      = "client"
+databricks_client_secret  = "secret"
+'''
+
+
+def _genie_first_env(tmp_path, cloud):
+    """An env as make setup + make generate MODE=genie leave it: no masking_functions.sql."""
+    shared = shared_copy(tmp_path)
+    (shared / "scripts" / "discover_agent_tables.py").write_text("")  # Genie API; tables given below
+    (shared / "scripts" / "prepare_classification_config.py").write_text(PREPARE_STUB)
+    cloud_root = tmp_path / cloud
+    cloud_root.mkdir()
+    environ = {
+        key: value for key, value in os.environ.items()
+        if key not in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "ENV", "MODE")
+        and not key.startswith(("TF_VAR_", "TF_CLI_ARGS", "DATABRICKS_", "GENIERAILS_", "ARM_", "AWS_"))
+    }
+    environ |= {"TF_IN_AUTOMATION": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                "TF_PLUGIN_CACHE_DIR": str(session_plugin_cache())}
+
+    def make(*args):
+        return subprocess.run(
+            ["make", "--no-print-directory", *args, f"CLOUD_ROOT={cloud_root}", f"SHARED_ROOT={shared}"],
+            cwd=REPO / cloud, text=True, capture_output=True, env=environ, timeout=900,
+        )
+
+    setup = make("setup", "ENV=dev")
+    assert setup.returncode == 0, setup.stdout + setup.stderr
+    env_dir = cloud_root / "envs" / "dev"
+    template = SHARED / "examples" / "dev_to_prod"
+    config = (template / "env.auto.tfvars.example").read_text()
+    config = (config.replace("<your-deployer-principal-id>", "d0000000-0000-0000-0000-00000000d001")
+              .replace("<most-privileged-group>", "payments_ops")
+              .replace("<least-privileged-group>", "viewers"))
+    config, found = re.subn(r"(?m)^[ \t#]*enable_classification\s*=.*$", "enable_classification = true", config)
+    (env_dir / "env.auto.tfvars").write_text(config if found else config + "\nenable_classification = true\n")
+    (env_dir / "agents" / "my_agent.auto.tfvars").write_text(
+        (template / "agent.auto.tfvars.example").read_text()
+        .replace("<your-genie-space-id>", "01ef7b3c2a4d5e6f")
+        .replace("<group-that-may-run-the-agent>", "viewers"))
+    (env_dir / "auth.auto.tfvars").write_text(OFFLINE_AUTH)
+    (env_dir / "data_access" / "discovered_uc_tables.auto.tfvars").write_text(
+        'discovered_uc_tables = ["fresh_catalog.agent.orders"]\n')
+    return env_dir / "data_access", make
+
+
+def _terraform_output(result) -> str:
+    output = result.stdout + result.stderr
+    if "+ terraform import" not in output and not required() and any(m in output for m in OFFLINE_MARKERS):
+        pytest.skip("Terraform providers not downloadable (offline)")
+    return " ".join(output.split())  # Terraform wraps its diagnostics
+
+
+@pytest.mark.skipif(shutil.which("terraform") is None, reason="terraform not installed")
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_enable_classification_imports_right_after_a_genie_first_generate(tmp_path, cloud):
+    """make enable-classification's import, with real Terraform, while masking_functions.sql is missing.
+
+    terraform import walks the whole data_access configuration, which hashes the
+    masking SQL; without the import's stand-in it failed there ("no such file
+    or directory") and imported nothing. Offline, the walk now gets as far as
+    the provider's read of the catalog config, which can't reach .invalid.
+    """
+    layer_dir, make = _genie_first_env(tmp_path, cloud)
+    sql = layer_dir / "masking_functions.sql"
+    before = sorted(path.name for path in layer_dir.iterdir())
+
+    result = make("enable-classification", "ENV=dev")
+    output = _terraform_output(result)
+
+    assert "+ terraform import -var-file=" in output, output
+    i = output.find("no such file or directory")
+    assert "filesha256" not in output and i < 0, output[max(0, i - 400):i + 40]
+    assert "-var=masking_sql_file=/dev/null" in output
+    assert "normalized_masking_sql: Read complete" in output, output
+    assert f"{CLASSIFICATION_ADDRESS}: Import prepared!" in output, output
+    # It stops only where the provider would need the workspace (offline here).
+    assert result.returncode != 0
+    assert "failed to get data_classification_catalog_config" in output, output
+    # No placeholder SQL, nor any other new file next to the env's config.
+    assert not sql.exists() and not (layer_dir.parent / "masking_functions.sql").exists()
+    after = sorted(path.name for path in layer_dir.iterdir())
+    assert set(after) - set(before) <= {".terraform", "classification.auto.tfvars"}, after
+
+
+@pytest.mark.skipif(shutil.which("terraform") is None, reason="terraform not installed")
+def test_enable_classification_imports_with_an_existing_masking_sql_unchanged(tmp_path):
+    layer_dir, make = _genie_first_env(tmp_path, "aws")
+    sql = layer_dir / "masking_functions.sql"
+    sql.write_text("-- keep me\n")
+    sql.chmod(0o444)  # any write to it would fail the import
+    mtime = sql.stat().st_mtime_ns
+
+    output = _terraform_output(make("enable-classification", "ENV=dev"))
+
+    assert "+ terraform import -var-file=" in output, output
+    assert "masking_sql_file=/dev/null" not in output  # the env's own file is the one read
+    assert "normalized_masking_sql: Read complete" in output, output
+    assert sql.read_text() == "-- keep me\n" and sql.stat().st_mtime_ns == mtime
+
+
+@pytest.mark.skipif(shutil.which("terraform") is None, reason="terraform not installed")
+def test_only_the_classification_import_tolerates_a_missing_masking_sql(tmp_path):
+    """Ordinary plans still fail closed on a missing masking_functions.sql."""
+    layer_dir, make = _genie_first_env(tmp_path, "aws")
+    _terraform_output(make("enable-classification", "ENV=dev"))  # prepares the layer's tfvars and init
+    runner = tmp_path / "shared" / "scripts" / "terraform_layer.sh"
+    environ = {key: value for key, value in os.environ.items()
+               if not key.startswith(("TF_VAR_", "TF_CLI_ARGS", "DATABRICKS_", "GENIERAILS_", "MAKE"))}
+    environ |= {"LAYER_ENV_DIR": str(layer_dir), "TF_IN_AUTOMATION": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull, "TF_PLUGIN_CACHE_DIR": str(session_plugin_cache())}
+
+    def plan(*args):
+        result = subprocess.run([str(runner), "data_access", "dev", "plan", "-no-color", "-refresh=false", *args],
+                                text=True, capture_output=True, env=environ, timeout=900)
+        return result, " ".join((result.stdout + result.stderr).split())
+
+    normal, output = plan()
+    assert normal.returncode != 0
+    assert "filesha256" in output and "masking_functions.sql" in output and "no such file or directory" in output
+    # The classification-only apply's plan needs no stand-in: it never reads the SQL.
+    targeted, output = plan("-target=module.data_access.databricks_data_classification_catalog_config.classification")
+    assert targeted.returncode == 0, output
+    assert f"{CLASSIFICATION_ADDRESS} will be created" in output
+    assert not (layer_dir / "masking_functions.sql").exists()
 
 
 def test_data_access_root_unions_all_effective_tables_for_grants_and_classification():
