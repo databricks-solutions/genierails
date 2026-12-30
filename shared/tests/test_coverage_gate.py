@@ -570,3 +570,34 @@ def test_cli_fails_closed_without_ddl_or_with_a_bad_context(tmp_path):
     malformed = _cli(tmp_path, tfvars, sql, '{"first_exposure_tables": "cat.sch.people"}')
     assert malformed.returncode == 1
     assert "unreadable exposure context" in malformed.stdout
+
+
+# A live make rehearse -> make check failed on class.street_address: the mask
+# library did not map it, so generate used the failsafe and check refused it.
+def test_native_street_address_class_is_mapped_and_passes_the_gate(tmp_path):
+    from governance_policies import FAILSAFE_TREATMENT, build_model
+
+    column = "cat.sch.customers.address"
+    model = build_model({column: ["class.street_address"]}, {column: "STRING"},
+                        {"access_tier_groups": ["raw", "regional", "masked"]}, deployer_principal="deployer-sp")
+    text, result = _deterministic_gate(tmp_path, model)
+
+    assert model.unmapped == []
+    assert model.columns[column].treatment == "redact"
+    assert model.columns[column].treatment != FAILSAFE_TREATMENT
+    assert "gr.classification_unmapped" not in text
+    assert result.errors == []
+
+
+def test_truly_unknown_native_class_still_gets_the_failsafe_and_fails_the_gate(tmp_path):
+    from governance_policies import FAILSAFE_TREATMENT, build_model
+
+    column = "cat.sch.customers.address"
+    model = build_model({column: ["class.not_a_real_classification"]}, {column: "STRING"},
+                        {"access_tier_groups": ["raw", "regional", "masked"]}, deployer_principal="deployer-sp")
+    text, result = _deterministic_gate(tmp_path, model)
+
+    assert model.unmapped == [(column, "not_a_real_classification")]
+    assert model.columns[column].treatment == FAILSAFE_TREATMENT
+    assert "# gr.classification_unmapped: cat.sch.customers.address|class.not_a_real_classification" in text
+    assert any("detected tags with no mapping/rule" in e and column in e for e in result.errors), result.errors

@@ -386,7 +386,7 @@ def test_details_explains_why_no_class_is_raw_for_everyone():
     assert tier1[2] == f"Every classified column it can read, {never_raw}", tier1
     assert exempt[2] == f"Every masked column, {never_raw}", exempt
     library = json.loads((ROOT / "shared" / "mask_library.json").read_text())
-    assert library["never_raw_classes"] == ["card_security_code", "card_pin", "card_track_data", "secret"]
+    assert library["never_raw_classes"] == ["card_security_code", "cvv", "cvc", "card_pin", "card_track_data", "secret"]
     # Only options that exist: tier_access_overrides is refused at generate, and no raw treatment exists.
     assert "tier_access_overrides" not in section and "treatment_versions" not in section
     # ...and the facts it cites hold in the code.

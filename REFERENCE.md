@@ -309,7 +309,9 @@ These have no `variable` block (Terraform only warns that they're undeclared); t
 
 ## Mask library
 
-[`shared/mask_library.json`](shared/mask_library.json) maps all 93 Databricks `class.*` classifications to fixed,
+[`shared/mask_library.json`](shared/mask_library.json) maps all 93 documented Databricks `class.*` classifications, plus the 30 other
+class names in the older native-classification list (`street_address`, `email`, `iban`, ...;
+123 names in all), to fixed,
 caller-independent partial and full versions.
 
 Treatment names are the shared `treatment_versions` vocabulary, so each one
@@ -317,21 +319,22 @@ can be configured on its own (for example `ssn = { partial = "last4" }`).
 
 | Treatment | Classes | Partial | Full | Types |
 |---|---:|---|---|---|
-| `card_last4` | 1 | last 4 | redacted | STRING |
-| `card_security_code`, `card_pin`, `card_track_data` | 1 each | redacted (never raw) | redacted | STRING |
+| `card_last4` | 4 | last 4 | redacted | STRING |
+| `card_security_code`, `card_pin`, `card_track_data` | 3, 1, 1 | redacted (never raw) | redacted | STRING |
 | `account_last4` | 5 | last 4 | redacted | STRING |
-| `ssn`, `tfn_partial`, `medicare_partial`, `aadhaar_partial` | 2, 1, 1, 1 | redacted (`last4` selectable) | redacted | STRING, numeric |
-| `identifier` (other government, health, vehicle and device IDs) | 53 | redacted | redacted | STRING, numeric |
-| `email_partial` / `phone_partial` / `name_partial` | 1 each | email partial / last 4 / initials | redacted | STRING |
-| `date_year` | 2 | year | NULL | DATE, TIMESTAMP, TIMESTAMP_NTZ |
+| `ssn`, `tfn_partial`, `medicare_partial`, `aadhaar_partial` | 5, 3, 3, 3 | redacted (`last4` selectable) | redacted | STRING, numeric |
+| `identifier` (other government, health, vehicle and device IDs; bank account numbers and BSB under their generic names) | 61 | redacted | redacted | STRING, numeric |
+| `email_partial` / `phone_partial` / `name_partial` | 2, 3, 1 | email partial / last 4 / initials | redacted | STRING |
+| `date_year` | 4 | year | NULL | DATE, TIMESTAMP, TIMESTAMP_NTZ |
 | `age` / `credit_score` / `compensation_redacted` | 1 each | 10-point band / 50-point band / rounded | NULL | numeric |
 | `ip_address` / `mac_address` / `url` | 1 each | IPv4 /24 network (IPv6 redacted) / vendor / domain | redacted | STRING |
 | `location` | 1 | STRING redacted; numeric 1 decimal place | typed redacted | STRING, numeric |
-| `redact` (card expiry and sensitive attributes) | 13 | redacted | redacted | STRING, DATE, TIMESTAMP, TIMESTAMP_NTZ |
+| `redact` (card expiry, street and postal addresses, and sensitive attributes) | 16 | redacted | redacted | STRING, DATE, TIMESTAMP, TIMESTAMP_NTZ |
 | `secret` | 1 | redacted (never raw) | redacted | all supported types |
 
 `card_security_code`, `card_pin`, `card_track_data`, and `secret` are never raw:
-their classes map to treatments of the same names, and a column carrying any
+their classes (plus the `cvv` and `cvc` aliases of `card_security_code`) map to
+treatments of the same names, and a column carrying any
 of them gets the full version for every principal, including tier 1,
 `raw_exempt_principals` and the deployer SP, even when another class tag wins
 strictest-wins (`resolve_column_access` carries that flag into access). When several class tags occur on one column, the strongest
