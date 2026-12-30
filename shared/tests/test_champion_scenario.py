@@ -40,6 +40,8 @@ def _legacy(text: str) -> str:
 
 # The real teardown helpers (the fixture stubs them; the F3 tests put them back).
 REAL_TRY_DESTROY, REAL_TRY_DESTROY_ACCOUNT = rit._try_destroy, rit._try_destroy_account
+REAL_CHAMPION_DESTROY_ACCOUNT = getattr(rit, "_champion_destroy_account", None)
+TAG_POLICY = 'module.account.databricks_tag_policy.policies["{}"]'
 
 SPACE_ID = "01champion0dev"
 WAREHOUSE = "wh0champion"
@@ -76,7 +78,17 @@ class FakeMake:
         self.calls: list[list[str]] = []
         self.events: list[tuple] = []  # destroy and state rm, in order
         self.destroy_codes: dict[str, int] = {}
+        self.destroy_args: list[list[str]] = []
         self.rehearsed: dict | None = None
+        # The shared account layer, as Terraform sees it: what apply-account applied, what
+        # account-plan planned (a count override per action, for the refusal tests), and the
+        # tag policies that already exist live in the shared account (someone else's or this run's).
+        self.account_state: set[str] = set()
+        self.account_applied = False
+        self.account_manifest: Path | None = None
+        self.account_plan_counts: dict | None = None
+        self.live_tag_policies: set[str] = set()
+        self.listing_error: Exception | None = None
 
     @property
     def envs(self) -> Path:
@@ -117,6 +129,7 @@ class FakeMake:
         args = list(args)
         target = args[0]
         if target == "destroy":  # teardown's shared _try_destroy (make destroy, check=False)
+            self.destroy_args.append(args)
             return self._destroy(args, None)
         assert suffix_account_names is False, "champion must not suffix account names"
         self.calls.append(args)
@@ -178,9 +191,9 @@ class FakeMake:
         else:
             assert gen_args is None, "only the first generate may pass --groups"
             cfg = rit._load_tfvars(env_dir / "env.auto.tfvars")
-            groups = ", ".join(f'"{g}"' for g in cfg["access_tier_groups"])
+            groups = "".join(f'  "{g}" = {{ description = "" }}\n' for g in cfg["access_tier_groups"])
             (env_dir / "generated" / "abac.auto.tfvars").write_text(
-                f'groups = [{groups}]\ntag_policies = [{{ key = "gr_treatment" }}]\n'
+                f'groups = {{\n{groups}}}\ntag_policies = [{{ key = "gr_treatment" }}]\n'
                 f'genie_space_id_to_name = {{ "{SPACE_ID}" = "{title}" }}\n'
             )
             (env_dir / "generated" / "masking_functions.sql").write_text("-- masks\n")
@@ -212,9 +225,70 @@ class FakeMake:
             (env_dir / "data_access" / "terraform.tfstate").write_text(json.dumps(_classification_state([catalog])))
         return guarded
 
+    def _promote(self, args, env_dir):
+        """make promote ENV=dev (same-env split): the account part goes to envs/account/abac.auto.tfvars."""
+        cfg = rit._load_tfvars(env_dir / "generated" / "abac.auto.tfvars")
+        groups = "".join(f'  "{g}" = {{ description = "" }}\n' for g in cfg.get("groups") or {})
+        keys = "".join(f'{{ key = "{k}" }}, ' for k in sorted(rit._tag_policy_keys(cfg)))
+        (self.envs / "account" / "abac.auto.tfvars").write_text(f"groups = {{\n{groups}}}\ntag_policies = [{keys}]\n")
+        (env_dir / "abac.auto.tfvars").write_text("# workspace part\n")
+        return self._done(args)
+
+    def _desired_account(self):
+        path = self.envs / "account" / "abac.auto.tfvars"
+        return rit._tag_policy_keys(rit._load_tfvars(path)) if path.is_file() else set()
+
+    def _account_plan(self, args, env_dir):
+        """make account-plan: clean committed HEAD; plans envs/account/abac.auto.tfvars against the account state."""
+        assert env_dir is None, "make account-plan takes no ENV (it plans the account layer)"
+        status = self._clean(args, self.envs / "dev")
+        creates = sorted(self._desired_account() - self.account_state)
+        counts = self.account_plan_counts if self.account_plan_counts is not None else (
+            {"create": len(creates)} if creates else {})
+        cloud = release_gate.cloud_dir_of(self.envs / "account")
+        manifest = release_gate.manifests_dir(cloud, "account") / f"a-{status['commit'][:12]}" / "manifest.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps({"kind": "account-manifest", "commit": status["commit"], "creates": creates,
+                                        "plan": {"changes": True, "summary": {"changes": True,
+                                                                              "resource_changes": counts}},
+                                        "tag_sync": []}))
+        self.account_manifest = manifest
+        return self._done(args, 0, f"=== Account plan ===\n  Manifest (immutable): {manifest}\n"
+                                   "  Review it and its saved plan, get it approved, then run:\n    make apply-account\n")
+
+    def _apply_account(self, args, env_dir):
+        manifest = Path(_var(args, "MANIFEST") or "")
+        assert self.account_manifest and manifest == self.account_manifest, \
+            "make apply-account must apply exactly the manifest account-plan wrote"
+        self._clean(args, self.envs / "dev")
+        self.account_state |= set(json.loads(manifest.read_text())["creates"])
+        self.account_applied = True
+        self._write_account_state()
+        return self._done(args, 0, "=== Account apply complete ===\n")
+
+    def _write_account_state(self):
+        """The account Terraform state apply-account leaves: one databricks_tag_policy instance per key."""
+        (self.envs / "account" / "terraform.tfstate").write_text(json.dumps({"version": 4, "resources": [
+            {"module": "module.account", "mode": "managed", "type": "databricks_tag_policy", "name": "policies",
+             "instances": [{"index_key": k, "attributes": {"tag_key": k}} for k in sorted(self.account_state)]},
+        ]}))
+
+    def destroy_tag_policies(self, addresses):
+        """rit._destroy_account_tag_policies: terraform destroy -target=<each address> of the account root."""
+        self.events.append(("destroy account", tuple(addresses)))
+        code = self.destroy_codes.get("account", 0)
+        if code == 0:
+            self.account_state -= {k for k in set(self.account_state) if TAG_POLICY.format(k) in addresses}
+            self._write_account_state()
+        return code
+
     def _rehearse(self, args, env_dir):
         # Its clean check (release_gate.py clean-check) runs first: a committed envs/ and an untouched shared/.
         status = self._clean(args, env_dir)
+        # Off a terminal, apply's _guard-account-plan-empty refuses an account layer not yet applied.
+        if not self.account_applied or self._desired_account() - self.account_state:
+            return self._done(args, 2, "ERROR: account plan is non-empty; rehearse/release may only add allowed "
+                                       "treatment-tag values.\n")
         # rehearse's access check reads the committed attribution generate wrote.
         assert self._agent_tables(env_dir) == {rit.CHAMPION_AGENT: DEV_TABLES_SORTED}, \
             "rehearse before generate recorded"
@@ -365,6 +439,15 @@ def champion(tmp_path, monkeypatch):
     # whose title names the dev catalog; the live run (after #59) covers that.
     monkeypatch.setattr(rit, "CHAMPION_SPACE_TITLE", "Champion Finance Analytics")
     monkeypatch.setattr(rit, "_account_state_tag_policy_keys", lambda: set())
+
+    def live_tag_policies(_auth, keys):
+        if fake.listing_error:
+            raise fake.listing_error
+        return set(keys) & fake.live_tag_policies
+
+    monkeypatch.setattr(rit, "_destroy_account_tag_policies", fake.destroy_tag_policies, raising=False)
+    # raising=False: main has no ownership preflight, and its test must fail on the scenario, not here.
+    monkeypatch.setattr(rit, "_live_tag_policy_keys", live_tag_policies, raising=False)
     monkeypatch.setattr(rit, "_create_genie_space_via_api", lambda *a, **k: SPACE_ID)
     monkeypatch.setattr(rit, "_wait_for_class_tags", lambda _a, _w, catalog: waits.append(catalog))
     monkeypatch.setattr(rit, "_force_account_reapply", lambda *_: None)
@@ -373,9 +456,9 @@ def champion(tmp_path, monkeypatch):
     # A release grants CAN_RUN on the prod agent to exactly its agent file's acl_groups.
     monkeypatch.setattr(rit, "_get_genie_space_acl_groups", lambda _a, _sid: {"admins", *rit._load_tfvars(
         rit.ENVS_DIR / "prod" / "agents" / f"{rit.CHAMPION_AGENT}.auto.tfvars")["acl_groups"]})
-    for name in ("_try_destroy", "_try_destroy_account", "_delete_genie_space_via_api",
+    for name in ("_try_destroy", "_try_destroy_account", "_champion_destroy_account", "_delete_genie_space_via_api",
                  "_delete_account_groups", "_teardown_data"):
-        monkeypatch.setattr(rit, name, lambda *a, _n=name, **k: teardown.append(_n))
+        monkeypatch.setattr(rit, name, lambda *a, _n=name, **k: teardown.append(_n), raising=False)
     monkeypatch.setattr(rit, "_TEST_SUFFIX", "abc123")
     return fake, envs, waits, teardown
 
@@ -400,6 +483,10 @@ def test_champion_dry_run_follows_the_readme_order(champion):
         ["enable-classification", "ENV=dev"],
         ["enable-classification", "ENV=dev"],
         ["generate", "ENV=dev", "COMMIT=0"],
+        # Off a terminal rehearse refuses a non-empty account plan: the scripted account step first.
+        ["promote", "ENV=dev"],
+        ["account-plan"],
+        ["apply-account"],
         ["rehearse", "ENV=dev"],
         ["setup", "ENV=prod", "COMMIT=0"],
         ["promote-to", "ENV=prod", "COMMIT=0"],
@@ -410,7 +497,8 @@ def test_champion_dry_run_follows_the_readme_order(champion):
         ["maintain", "ENV=prod"],
     ]
     assert waits == ["dev_fin", "prod_fin"]
-    assert teardown[:3] == ["_try_destroy", "_try_destroy", "_try_destroy_account"]
+    assert teardown[:3] == ["_try_destroy", "_try_destroy", "_champion_destroy_account"]
+    assert fake.account_applied and fake.account_state == {"gr_treatment"}
 
     dev_cfg = rit._load_tfvars(envs / "dev" / "env.auto.tfvars")
     # The agent is in its own file, with who may run it (decision 4).
@@ -444,7 +532,7 @@ def test_champion_tears_down_when_a_step_fails(champion, monkeypatch):
                         lambda self, args, env_dir: self._done(args, 2, "coverage check FAILED\n"))
     with pytest.raises(RuntimeError, match="make release ENV=prod"):
         rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
-    assert {"_try_destroy", "_try_destroy_account", "_delete_genie_space_via_api",
+    assert {"_try_destroy", "_champion_destroy_account", "_delete_genie_space_via_api",
             "_delete_account_groups", "_teardown_data"} <= set(teardown)
 
 
@@ -656,6 +744,7 @@ def test_the_rehearsed_commit_must_not_change_before_release_plan(champion, monk
 def _real_destroys(monkeypatch):
     monkeypatch.setattr(rit, "_try_destroy", REAL_TRY_DESTROY)
     monkeypatch.setattr(rit, "_try_destroy_account", REAL_TRY_DESTROY_ACCOUNT)
+    monkeypatch.setattr(rit, "_champion_destroy_account", REAL_CHAMPION_DESTROY_ACCOUNT)
 
 
 def test_state_resource_addresses_reads_every_instance(tmp_path):
@@ -690,7 +779,13 @@ def test_teardown_forgets_classification_configs_before_each_destroy(champion, m
     assert fake.events == [
         ("state rm", "prod", f'{address}["prod_fin"]'), ("destroy", "prod"),
         ("state rm", "dev", f'{address}["dev_fin"]'), ("destroy", "dev"),
+        ("destroy account", (TAG_POLICY.format("gr_treatment"),)),  # only what this run created
     ]
+    # prod is a deterministic promoted env: make destroy needs CONFIRM_DESTROY=prod (destroy-guard).
+    assert [a for a in fake.destroy_args if "ENV=prod" in a][0][-1] == "CONFIRM_DESTROY=prod"
+    assert not any(a.startswith("CONFIRM_DESTROY") for args in fake.destroy_args if "ENV=dev" in args
+                   for a in args)
+    assert fake.account_state == set()
     assert {"_delete_genie_space_via_api", "_delete_account_groups", "_teardown_data"} <= set(teardown)
 
 
@@ -764,8 +859,9 @@ def test_partial_group_creation_is_recorded_for_teardown(monkeypatch):
 
 def test_teardown_reports_but_never_deletes_leftover_tag_policies(champion, monkeypatch, capsys):
     fake, envs, _waits, teardown = champion
-    # The account destroy "failed": its state still lists a tag policy.
-    monkeypatch.setattr(rit, "_account_state_tag_policy_keys", lambda: {"gr_treatment"})
+    # The account destroy "failed": once applied, its state still lists a tag policy.
+    monkeypatch.setattr(rit, "_account_state_tag_policy_keys",
+                        lambda: {"gr_treatment"} if fake.account_applied else set())
 
     class NoDirectDeletes:
         def __init__(self, *a, **k):
@@ -776,7 +872,7 @@ def test_teardown_reports_but_never_deletes_leftover_tag_policies(champion, monk
     out = capsys.readouterr().out
     assert "LEFTOVER" in out and "- gr_treatment" in out and "NOT deleted directly" in out
     assert not hasattr(rit, "_delete_tag_policies")
-    assert teardown.index("_try_destroy_account") < teardown.index("_delete_genie_space_via_api")
+    assert teardown.index("_champion_destroy_account") < teardown.index("_delete_genie_space_via_api")
 
 
 def test_teardown_is_quiet_when_destroy_removed_the_tag_policies(champion, capsys):
@@ -921,3 +1017,140 @@ def test_genie_mode_draft_writes_the_id_to_name_map(tmp_path):
     )
     assert tfvars == out / "abac.auto.tfvars" and tfvars.is_file()
     assert rit._load_tfvars(tfvars)["genie_space_id_to_name"] == {SPACE_ID: "Champion Finance Analytics"}
+
+
+# ── The shared account layer: account-plan + apply-account before rehearse, run-owned only ──
+
+def _no_account_step(fake) -> None:
+    names = [call[0] for call in fake.calls]
+    assert "account-plan" not in names and "apply-account" not in names and "rehearse" not in names, names
+    assert not fake.account_applied and fake.account_state == set()
+
+
+def _teardown_targets(monkeypatch):
+    """Record the tag-policy keys teardown is told this run created (the real helper, its destroy faked)."""
+    seen = []
+
+    def destroy(created):
+        seen.append(list(created))
+        return REAL_CHAMPION_DESTROY_ACCOUNT(created)
+
+    monkeypatch.setattr(rit, "_champion_destroy_account", destroy)
+    return seen
+
+
+def test_off_a_terminal_rehearse_refuses_until_the_account_layer_is_applied(champion, monkeypatch):
+    """The live failure (7c030ae, step 5) reproduced by the fake: without the account step rehearse refuses."""
+    fake, envs, _waits, _teardown = champion
+    monkeypatch.setattr(rit, "_champion_apply_account", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="account plan is non-empty"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    assert [call[0] for call in fake.calls][-1] == "rehearse" and not fake.account_applied
+
+
+def test_apply_account_applies_exactly_the_planned_manifest_and_teardown_destroys_only_it(champion, monkeypatch):
+    fake, envs, _waits, teardown = champion
+    seen = _teardown_targets(monkeypatch)
+    rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    [apply] = [call for call in fake.calls if call[0] == "apply-account"]
+    assert apply == ["apply-account", f"MANIFEST={fake.account_manifest}"]
+    assert seen == [["gr_treatment"]]
+    assert ("destroy account", (TAG_POLICY.format("gr_treatment"),)) in fake.events
+    assert fake.account_state == set()
+
+
+def test_a_live_tag_policy_this_run_does_not_own_refuses_before_any_account_plan(champion, monkeypatch):
+    """gr_treatment is canonical and un-suffixed: someone else's live key is never planned, adopted or deleted."""
+    fake, envs, _waits, _teardown = champion
+    fake.live_tag_policies = {"gr_treatment", "someone_elses_key"}
+    seen = _teardown_targets(monkeypatch)
+    with pytest.raises(AssertionError, match=r"\['gr_treatment'\] already exist\(s\) in the shared account"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    _no_account_step(fake)
+    assert seen == [[]]  # teardown was told this run created no tag policy ...
+    assert not any(event[0] == "destroy account" for event in fake.events)  # ... and destroyed none
+
+
+def test_a_key_already_in_this_runs_account_state_is_not_rechecked_or_destroyed(champion, monkeypatch):
+    """A key this run's account state already holds is owned by that state: no live check, nothing to create,
+    and teardown destroys only keys this run created (none), leaving the reporting to the leftover check."""
+    fake, envs, _waits, _teardown = champion
+    fake.account_state = {"gr_treatment"}
+    fake.live_tag_policies = {"gr_treatment"}
+    monkeypatch.setattr(rit, "_account_state_tag_policy_keys", lambda: set(fake.account_state))
+    seen = _teardown_targets(monkeypatch)
+    rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    assert fake.account_applied  # outputs-only first apply still goes through apply-account
+    assert seen == [[]] and fake.account_state == {"gr_treatment"}
+
+
+def test_an_unreadable_tag_policy_listing_refuses(champion):
+    fake, envs, _waits, _teardown = champion
+    fake.listing_error = RuntimeError("403 Forbidden")
+    with pytest.raises(AssertionError, match=r"cannot list the account's tag policies .*403 Forbidden"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    _no_account_step(fake)
+
+
+@pytest.mark.parametrize("counts", [{"update": 1}, {"delete": 1}, {"delete,create": 1}, {"create": 2}])
+def test_a_manifest_that_does_more_than_create_this_runs_tag_policy_is_never_applied(champion, monkeypatch, counts):
+    fake, envs, _waits, _teardown = champion
+    fake.account_plan_counts = counts
+    seen = _teardown_targets(monkeypatch)
+    with pytest.raises(AssertionError, match="the champion may only create its 1 new tag policy"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    names = [call[0] for call in fake.calls]
+    assert "account-plan" in names and "apply-account" not in names and "rehearse" not in names
+    assert seen == [[]]
+
+
+def test_manage_groups_true_refuses_before_any_account_plan(champion, monkeypatch):
+    fake, envs, _waits, _teardown = champion
+    real = FakeMake._generate
+
+    def generate_with_managed_groups(self, args, env_dir):  # committed with dev's rules, before promote
+        if _var(args, "MODE") is None:
+            path = env_dir / "env.auto.tfvars"
+            path.write_text(path.read_text() + "manage_groups = true\n")
+        return real(self, args, env_dir)
+
+    monkeypatch.setattr(FakeMake, "_generate", generate_with_managed_groups)
+    with pytest.raises(AssertionError, match="manage_groups = true"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    _no_account_step(fake)
+
+
+def test_a_group_this_run_did_not_create_refuses_before_any_account_plan(champion, monkeypatch):
+    fake, envs, _waits, _teardown = champion
+    real = FakeMake._promote
+
+    def promote_with_a_foreign_group(self, args, env_dir):
+        result = real(self, args, env_dir)
+        path = self.envs / "account" / "abac.auto.tfvars"
+        path.write_text(path.read_text().replace("groups = {\n", 'groups = {\n  "finance_admins" = {}\n', 1))
+        return result
+
+    monkeypatch.setattr(FakeMake, "_promote", promote_with_a_foreign_group)
+    with pytest.raises(AssertionError, match=r"groups this run did not create: \['finance_admins'\]"):
+        rit.scenario_champion(envs / "dev" / "auth.auto.tfvars", "", keep_data=False)
+    _no_account_step(fake)
+
+
+def test_champion_destroy_account_targets_only_the_keys_this_run_created(tmp_path, monkeypatch):
+    monkeypatch.setattr(rit, "ENVS_DIR", tmp_path)
+    (tmp_path / "account").mkdir()
+    (tmp_path / "account" / "terraform.tfstate").write_text(json.dumps({"version": 4, "resources": [
+        {"module": "module.account", "mode": "managed", "type": "databricks_tag_policy", "name": "policies",
+         "instances": [{"index_key": "gr_treatment"}, {"index_key": "other_key"}]},
+        {"module": "module.account", "mode": "data", "type": "databricks_group", "name": "consumed",
+         "instances": [{"index_key": "champion_full_abc123"}]},
+    ]}))
+    destroyed = []
+    monkeypatch.setattr(rit, "_destroy_account_tag_policies", lambda addresses: destroyed.append(addresses) or 0)
+    assert rit._champion_destroy_account(["gr_treatment"]) is True
+    assert destroyed == [[TAG_POLICY.format("gr_treatment")]]
+    destroyed.clear()
+    assert rit._champion_destroy_account([]) is True and destroyed == []  # created nothing: destroys nothing
+    assert rit._champion_destroy_account(["absent_from_state"]) is True and destroyed == []
+    monkeypatch.setattr(rit, "_destroy_account_tag_policies", lambda addresses: 1)
+    assert rit._champion_destroy_account(["gr_treatment"]) is False
