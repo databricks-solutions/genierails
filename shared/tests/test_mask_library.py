@@ -24,10 +24,10 @@ from scripts.live_mask_library import BODY_CASES, RENDER_ZONE, TYPED_CASES, comp
 
 
 
-def test_library_maps_exactly_all_93_unique_documented_classes():
+def test_library_maps_exactly_93_documented_classes_plus_30_older_aliases_uniquely():
     library = load_library()
     classes = [c for t in library["treatments"].values() for c in t["classes"]]
-    assert len(classes) == len(set(classes)) == 93
+    assert len(classes) == len(set(classes)) == 123
 
 
 def test_library_uses_the_shared_treatment_vocabulary_directly():
@@ -73,7 +73,7 @@ def test_identifiers_are_redacted_and_keyed_hash_is_refused():
 def test_every_never_raw_class_lands_on_a_never_raw_treatment():
     library = load_library()
     owner = {c: name for name, t in library["treatments"].items() for c in t["classes"]}
-    assert set(library["never_raw_classes"]) == {"card_security_code", "card_pin", "card_track_data", "secret"}
+    assert set(library["never_raw_classes"]) == {"card_security_code", "cvv", "cvc", "card_pin", "card_track_data", "secret"}
     for class_name in library["never_raw_classes"]:
         assert owner[class_name] in NEVER_RAW_TREATMENTS, f"{class_name} resolves to {owner[class_name]}"
         for sql_type in ("STRING", "DATE", "BIGINT"):

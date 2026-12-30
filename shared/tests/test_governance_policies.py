@@ -14,9 +14,49 @@ from governance_policies import (
     parse_treatment_value, principal_sets_are_disjoint, replace_sql_library, resolve_column,
     sql_library_block,
 )
+from mask_library import load_library
+from sensitivity_source import _CLASS_TO_GOVERNED
 from validate_abac import ValidationResult, validate_coverage_gate
 
 TIERS = ["raw", "regional", "masked"]
+
+# Tags in sensitivity_source._CLASS_TO_GOVERNED (the older native-class list)
+# that deliberately have no mask library treatment, with the reason. Empty:
+# every tag in the older list has one. A tag added here still gets the
+# hide-everything failsafe and still fails make check.
+LEGACY_ONLY_NATIVE_CLASS_ALIASES: dict[str, str] = {}
+
+# The treatment each older-list tag must get. Never weaker than the older list:
+# where its governed value allowed less exposure than the closest library
+# treatment (masked_bsb shows 3 of 6 digits, so last 4 would show more;
+# masked_account allowed only redaction or first+last character, not last 4;
+# redacted_address never kept numeric precision), the tag gets a fully
+# redacting treatment instead. iban_code and location were mapped before this
+# list was reconciled and keep their existing treatments.
+EXPECTED_NATIVE_ALIAS_TREATMENT = {
+    "email": "email_partial", "email_address": "email_partial",
+    "phone": "phone_partial", "phone_number": "phone_partial", "telephone": "phone_partial",
+    "name": "name_partial",
+    "address": "redact", "postal_address": "redact", "street_address": "redact",
+    "location": "location",
+    "date_of_birth": "date_year", "dob": "date_year", "birth_date": "date_year",
+    "ssn": "ssn", "social_security_number": "ssn", "us_ssn": "ssn",
+    "us_social_security_number": "ssn", "us_itin": "ssn",
+    "tfn": "tfn_partial", "tax_file_number": "tfn_partial",
+    "medicare": "medicare_partial", "medicare_number": "medicare_partial",
+    "aadhaar": "aadhaar_partial", "aadhar": "aadhaar_partial",
+    "nric": "identifier", "mykad": "identifier",
+    "bsb": "identifier",
+    "bank_account": "identifier", "bank_account_number": "identifier",
+    "us_bank_account_number": "identifier", "account_number": "identifier", "iban": "identifier",
+    "iban_code": "account_last4",
+    "credit_card": "card_last4", "credit_card_number": "card_last4",
+    "card_number": "card_last4", "pan": "card_last4",
+    "card_security_code": "card_security_code", "cvv": "card_security_code",
+    "cvc": "card_security_code",
+}
+
+NATIVE_ALIAS_SQL_TYPES = {"date_of_birth": "DATE", "dob": "DATE", "birth_date": "DATE"}
 
 
 def test_free_text_partial_heuristic_is_advisory_and_centralized():
@@ -64,6 +104,34 @@ def _model(classes, types=None, **settings):
     types = types or {column.lower(): "STRING" for column in classes}
     return build_model(classes, types, {"access_tier_groups": TIERS, **settings},
                        deployer_principal="deployer-sp")
+
+
+def test_every_older_native_class_has_a_mask_library_treatment():
+    library_classes = {c for t in load_library()["treatments"].values() for c in t["classes"]}
+    missing = sorted(set(_CLASS_TO_GOVERNED) - library_classes - set(LEGACY_ONLY_NATIVE_CLASS_ALIASES))
+    assert missing == []
+    assert set(EXPECTED_NATIVE_ALIAS_TREATMENT) == set(_CLASS_TO_GOVERNED) - set(LEGACY_ONLY_NATIVE_CLASS_ALIASES)
+    # The exception list only names tags that really are unmapped.
+    assert not set(LEGACY_ONLY_NATIVE_CLASS_ALIASES) & library_classes
+
+
+@pytest.mark.parametrize("alias", sorted(_CLASS_TO_GOVERNED))
+def test_native_aliases_known_to_sensitivity_source_resolve_in_mask_library(alias):
+    if alias in LEGACY_ONLY_NATIVE_CLASS_ALIASES:
+        pytest.skip(LEGACY_ONLY_NATIVE_CLASS_ALIASES[alias])
+    item = resolve_column("cat.sch.t.c", [f"class.{alias}"],
+                          NATIVE_ALIAS_SQL_TYPES.get(alias, "STRING"), library=load_library())
+
+    assert item.treatment == EXPECTED_NATIVE_ALIAS_TREATMENT[alias]
+    assert item.treatment != FAILSAFE_TREATMENT
+
+
+@pytest.mark.parametrize("alias", ["address", "postal_address", "street_address"])
+def test_numeric_address_alias_is_never_partially_revealed(alias):
+    # redacted_address never kept precision; the location treatment rounds
+    # numeric lat/long, so address aliases must not share it.
+    item = resolve_column("cat.sch.t.c", [f"class.{alias}"], "DOUBLE", library=load_library())
+    assert item.partial == item.full
 
 
 def test_ordinary_treatment_has_partial_and_full_policies_with_the_tier_shape():

@@ -39,8 +39,8 @@ Code: `governance_policies.py` (pure), `generate_abac.write_deterministic_model`
   through. Run a live refresh through the normal `make apply`/`make rehearse`
   path (or `make release-plan`, `make release`, `make maintain`) so the gate
   uses live class tags, and never hand-edit the live-refresh record.
-- Any never-raw class (`card_security_code`, `card_pin`, `card_track_data`,
-  `secret`) makes the column never raw.
+- Any never-raw class (`card_security_code` and its `cvv`/`cvc` aliases,
+  `card_pin`, `card_track_data`, `secret`) makes the column never raw.
 - Any class the library doesn't map makes it the fail-safe `unmapped_redact`:
   never raw, redacted for every tier. A `gr.classification_unmapped` marker is
   written too, so the coverage check keeps blocking new access until a

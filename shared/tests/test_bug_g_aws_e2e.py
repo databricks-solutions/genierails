@@ -30,7 +30,10 @@ CLASSES = {
     "email": ["email_address"],
     "phone": ["phone_number"],
     "ssn": ["us_ssn"],
-    "acct": ["bank_account_number"],
+    # A class the mask library does not map, so acct keeps the never-raw
+    # unmapped_redact failsafe (bank_account_number, used here before, is now
+    # mapped to identifier).
+    "acct": ["legacy_bank_account_ref"],
     "email2": ["email_address"],
     "phone2": ["phone_number"],
     "ssn2": ["us_ssn"],

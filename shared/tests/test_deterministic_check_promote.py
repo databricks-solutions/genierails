@@ -112,10 +112,11 @@ def _commit(repo, message):
     _git(repo, "commit", "-q", "-m", message)
 
 
-def _write_generated(dev):
+def _write_generated(dev, classes=None, ddl=DDL):
     """dev's deterministic generate output, built the way generate builds it."""
     settings = hcl2.loads(DEV_ENV)
-    model = build_model(CLASSES, column_types_from_ddl(DDL), settings, deployer_principal=DEPLOYER)
+    classes = CLASSES if classes is None else classes
+    model = build_model(classes, column_types_from_ddl(ddl), settings, deployer_principal=DEPLOYER)
     generated = dev / "generated"
     generated.mkdir(parents=True)
     tfvars = generated / "abac.auto.tfvars"
@@ -132,6 +133,10 @@ def _write_generated(dev):
 
 @pytest.fixture
 def repo(tmp_path):
+    return _build_repo(tmp_path)
+
+
+def _build_repo(tmp_path, classes=None, ddl=DDL):
     repo = tmp_path / "repo"
     dev = _envs(repo) / "dev"
     dev.mkdir(parents=True)
@@ -141,7 +146,7 @@ def repo(tmp_path):
     (dev / "env.auto.tfvars").write_text(_legacy(DEV_ENV))
     (dev / "auth.auto.tfvars").write_text(_auth(DEPLOYER))
     (_envs(repo) / "account" / "abac.auto.tfvars").write_text(LEGACY_ACCOUNT)
-    model = _write_generated(dev)
+    model = _write_generated(dev, classes, ddl)
     assert any(DEPLOYER in (p.get("except_principals") or []) for p in model.fgac_policies)
     (repo / ".gitignore").write_text(GITIGNORE)
     bin_dir = tmp_path / "bin"
@@ -1384,3 +1389,45 @@ def test_promote_to_under_a_held_account_lock_refuses_and_writes_nothing(repo, t
     finally:
         holder.kill()
         holder.wait()
+
+
+# ── Native classification aliases through generate + make check ────────────
+# A live `make rehearse` -> `make check` failed: native classification tagged a
+# column class.street_address, the mask library did not map it, generate gave it
+# the hide-everything failsafe and check refused it as unmapped.
+
+ADDRESS_DDL = """CREATE TABLE paycat.s.t (
+  id BIGINT,
+  card STRING,
+  email STRING,
+  address STRING
+);"""
+
+
+def test_check_passes_a_native_street_address_class(tmp_path):
+    classes = {**CLASSES, "paycat.s.t.address": ["class.street_address"]}
+    repo = _build_repo(tmp_path, classes, ADDRESS_DDL)
+    tfvars = (_envs(repo) / "dev" / "generated" / "abac.auto.tfvars").read_text()
+    assert "gr.classification_unmapped" not in tfvars
+
+    result = _make(repo, tmp_path, "check", "ENV=dev", CI="true")
+
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert "=== make check ENV=dev: passed ===" in out
+
+
+def test_check_still_refuses_a_truly_unknown_native_class(tmp_path):
+    # The fix adds aliases; it does not loosen coverage. An unknown class still
+    # gets the failsafe treatment and check still fails on it.
+    classes = {**CLASSES, "paycat.s.t.address": ["class.not_a_real_classification"]}
+    repo = _build_repo(tmp_path, classes, ADDRESS_DDL)
+    tfvars = (_envs(repo) / "dev" / "generated" / "abac.auto.tfvars").read_text()
+    assert "gr.classification_unmapped" in tfvars
+    assert "unmapped_redact" in tfvars
+
+    result = _make(repo, tmp_path, "check", "ENV=dev", CI="true")
+
+    out = result.stdout + result.stderr
+    assert result.returncode != 0, out
+    assert "not_a_real_classification" in out, out

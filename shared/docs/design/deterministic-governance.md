@@ -70,19 +70,20 @@ Same inputs give the same output. Adding an agent whose tables are already gover
 
 ## 2. The mask library
 
-GenieRails ships a mapping for all 93 Databricks classes. Each treatment has a fixed, reviewed **partial** and **full** version, typed for STRING, numeric, DATE, TIMESTAMP and TIMESTAMP_NTZ where it applies; any other type gets the full version. Policies are created only for treatments in use.
+GenieRails ships a mapping for all 93 documented Databricks classes plus the 30 other class names in the older native-classification list (`sensitivity_source._CLASS_TO_GOVERNED`, e.g. `street_address`, `email`, `iban`), 123 names in all. A class name outside the library still gets the fail-safe `unmapped_redact` and fails `make check`. Each treatment has a fixed, reviewed **partial** and **full** version, typed for STRING, numeric, DATE, TIMESTAMP and TIMESTAMP_NTZ where it applies; any other type gets the full version. Policies are created only for treatments in use.
 
 | Classes | Partial (tier 2) | Full (tier 3) |
 |---|---|---|
-| `credit_card` | last 4 | redacted |
+| `credit_card`, `credit_card_number`, `card_number`, `pan` | last 4 | redacted |
 | `bank_number`, `iban_code`, `swift_code`, `us_bank_number`, `uk_sort_code` | last 4 | redacted |
-| `card_security_code`, `card_pin`, `card_track_data`, `secret` | **never raw**: redacted for every tier, including tier 1 | redacted |
+| `card_security_code`, `cvv`, `cvc`, `card_pin`, `card_track_data`, `secret` | **never raw**: redacted for every tier, including tier 1 | redacted |
 | `card_expiration_date` | redacted | redacted |
-| `us_ssn`, `us_itin`, passports, driver licences, all regional national, tax, social, health and voter IDs, `medical_record_number`, `health_plan_beneficiary_number`, `medical_license`, `medical_device_id`, `imei`, `vin`, `license_plate` | redacted | redacted |
-| `email_address` | `j***@example.com` | redacted |
-| `phone_number` | last 4 | redacted |
+| `us_ssn`, `us_itin`, `ssn`, `social_security_number`, `us_social_security_number`, `tfn`, `tax_file_number`, `medicare`, `medicare_number`, `aadhaar`, `aadhar`, `nric`, `mykad`, passports, driver licences, all regional national, tax, social, health and voter IDs, `medical_record_number`, `health_plan_beneficiary_number`, `medical_license`, `medical_device_id`, `imei`, `vin`, `license_plate` | redacted | redacted |
+| `iban`, `account_number`, `bank_account`, `bank_account_number`, `us_bank_account_number`, `bsb` (generic aliases from the older native-class list, which never showed last 4 of these) | redacted | redacted |
+| `email_address`, `email` | `j***@example.com` | redacted |
+| `phone_number`, `phone`, `telephone` | last 4 | redacted |
 | `name` | initials | redacted |
-| `date_of_birth`, `medical_date` | year only | NULL |
+| `date_of_birth`, `dob`, `birth_date`, `medical_date` | year only | NULL |
 | `age` | 10-year band | NULL |
 | `credit_score` | 50-point band | NULL |
 | `compensation` | rounded | NULL |
@@ -91,6 +92,7 @@ GenieRails ships a mapping for all 93 Databricks classes. Each treatment has a f
 | `url` | domain only | redacted |
 | `location`, STRING | redacted | redacted |
 | `location`, numeric lat/long | 1 decimal place (about 11 km) | NULL |
+| `address`, `postal_address`, `street_address` (any type; never rounded like `location`) | redacted | redacted |
 | health, biometric, genetic, ethnicity, religion, politics, sexual data and orientation, trade union, criminal background, marital and employment status | redacted | redacted |
 
 "Redacted" is a fixed placeholder for text and NULL otherwise.
