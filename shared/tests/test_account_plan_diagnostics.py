@@ -3,8 +3,9 @@
 _guard-account-plan-empty (apply's account step in rehearse/release) and
 release-plan's saved account plan keep their error text and exit codes; on a
 non-empty plan they now also print scripts/plan_changes.py's list, from
-``terraform show -json`` of a plan saved in a private temporary directory the
-guard removes on exit. Real make runs the real recipes against the
+``terraform show -json`` of a saved plan. The guard's own probe is unchanged
+(plan -detailed-exitcode, nothing saved); only when it refuses does it save a
+second plan in a private temporary directory, removed on exit. Real make runs the real recipes against the
 test_release_gate_make harness with a fake account ROOT_RUNNER whose plan and
 show output carry secrets the output must never contain.
 """
@@ -99,8 +100,10 @@ def test_a_non_empty_account_plan_names_its_addresses_and_actions_but_no_values(
     assert "Terraform outputs change (names only): tag_policy_keys\n" in result.stderr
     assert "values are not shown" in result.stderr
     assert SECRET not in out and "redact" not in out and '"43"' not in out
-    plan, show = _records(log)
-    assert plan["args"][:4] == ["account", "account", "plan", "-input=false"] and "-detailed-exitcode" in plan["args"]
+    probe, plan, show = _records(log)
+    # The probe is today's (nothing saved); the refusal then saves a plan to list its changes.
+    assert probe["args"] == ["account", "account", "plan", "-input=false", "-detailed-exitcode"]
+    assert plan["args"][:4] == ["account", "account", "plan", "-input=false"]
     # Saved in a private temp dir (0700, plan 0600 under umask 077), shown, then removed on exit.
     assert plan["dir_mode"] == "0o700" and plan["file_mode"] == "0o600"
     assert show["args"] == ["account", "account", "show", "-json", plan["out"]]
@@ -112,8 +115,8 @@ def test_an_empty_account_plan_passes_silently_and_leaves_no_plan_behind(gmake):
     result = gmake("_guard-account-plan-empty", "dev", root_runner=runner)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "account plan" not in (result.stdout + result.stderr).lower()
-    [plan] = _records(log)  # no show
-    assert not Path(plan["out"]).parent.exists()
+    [probe] = _records(log)  # nothing saved, nothing shown
+    assert "out" not in probe
 
 
 def test_a_failed_account_plan_keeps_its_error_and_exit_code(gmake):
@@ -121,8 +124,8 @@ def test_a_failed_account_plan_keeps_its_error_and_exit_code(gmake):
     result = gmake("_guard-account-plan-empty", "dev", root_runner=runner)
     assert result.returncode == 2 and "ERROR: account plan failed." in result.stderr
     assert GUARD_ERROR not in result.stderr
-    [plan] = _records(log)
-    assert not Path(plan["out"]).parent.exists()
+    [probe] = _records(log)
+    assert "out" not in probe
 
 
 @pytest.mark.parametrize("show,show_rc", [("not json", 0), ("", 1), ("[1, 2]", 0)])
@@ -133,7 +136,7 @@ def test_an_unreadable_show_still_refuses_with_todays_message(gmake, show, show_
     assert GUARD_ERROR in result.stderr and GUARD_NEXT in result.stderr
     assert "(could not list them: terraform show -json gave no readable plan)" in result.stderr
     assert SECRET not in result.stdout + result.stderr
-    assert not Path(_records(log)[0]["out"]).parent.exists()
+    assert not Path(_records(log)[1]["out"]).parent.exists()
 
 
 def test_release_plan_names_a_non_empty_account_plans_changes(gmake, tmp_path):

@@ -1213,13 +1213,14 @@ _guard-account-plan-empty:
 	if [ "$$ci" = 1 ] && [ ! -f "$(ACCOUNT_ENV_DIR)/remote_state.hcl" ]; then \
 		echo "ERROR: in CI the account plan needs $(ACCOUNT_ENV_DIR)/remote_state.hcl, so it plans against the real account state (not the runner's empty state)." >&2; exit 1; \
 	fi; \
-	guard_tmp="$$(mktemp -d "$${TMPDIR:-/tmp}/genierails-account-guard.XXXXXX")" || exit 1; chmod 700 "$$guard_tmp"; \
-	trap 'rm -rf "$$guard_tmp"' EXIT; \
-	set +e; (umask 077; LAYER_ENV_DIR="$(ACCOUNT_ENV_DIR)" "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) plan -input=false -detailed-exitcode -out="$$guard_tmp/account.tfplan" >/dev/null); status=$$?; set -e; \
+	set +e; LAYER_ENV_DIR="$(ACCOUNT_ENV_DIR)" "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) plan -input=false -detailed-exitcode >/dev/null; status=$$?; set -e; \
 	if [ $$status -eq 2 ]; then \
 		echo "ERROR: account plan is non-empty; rehearse/release may only add allowed treatment-tag values." >&2; \
 		echo "Run 'make account-plan', get its manifest approved, then 'make apply-account' in the operations stage." >&2; \
-		{ LAYER_ENV_DIR="$(ACCOUNT_ENV_DIR)" "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) show -json "$$guard_tmp/account.tfplan" 2>/dev/null | python3 "$(SHARED_ROOT)/scripts/plan_changes.py" "The account plan's changes" >&2; } || true; \
+		guard_tmp="$$(mktemp -d "$${TMPDIR:-/tmp}/genierails-account-guard.XXXXXX")" || exit 1; chmod 700 "$$guard_tmp"; \
+		trap 'rm -rf "$$guard_tmp"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; \
+		{ (umask 077; LAYER_ENV_DIR="$(ACCOUNT_ENV_DIR)" "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) plan -input=false -out="$$guard_tmp/account.tfplan" >/dev/null 2>&1); \
+			LAYER_ENV_DIR="$(ACCOUNT_ENV_DIR)" "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) show -json "$$guard_tmp/account.tfplan" 2>/dev/null; } | python3 "$(SHARED_ROOT)/scripts/plan_changes.py" "The account plan's changes" >&2 || true; \
 		exit 1; \
 	fi; \
 	if [ $$status -ne 0 ]; then echo "ERROR: account plan failed." >&2; exit $$status; fi
