@@ -974,9 +974,21 @@ def test_no_saved_plan_file_is_written_by_the_product():
     plan_layer = plan_layer[:plan_layer.index("\n\n")]
     workspace_check = plan_layer[plan_layer.index('if [ "$$layer" = workspace ]; then'):]
     workspace_check = workspace_check[:workspace_check.index('else \\')]
-    allowed = (re.findall(tf_out, account_plan) + re.findall(tf_out, roots) + re.findall(tf_out, workspace_check)
-               + re.findall(tf_out, account_apply))
+    # _guard-account-plan-empty saves a plan only once it has refused, to list the plan's changes
+    # (addresses and actions, never values): owner-only temp dir, removed by its EXIT trap.
+    guard = makefile[makefile.index("\n_guard-account-plan-empty:"):]
+    guard = guard[:guard.index("\n\n")]
+    allowed = (re.findall(tf_out, guard) + re.findall(tf_out, account_plan) + re.findall(tf_out, roots)
+               + re.findall(tf_out, workspace_check) + re.findall(tf_out, account_apply))
     assert re.findall(tf_out, makefile) == allowed
+    assert re.findall(tf_out, guard) == ['-out="$$guard_tmp/account.tfplan"']
+    assert ('(umask 077; LAYER_ENV_DIR="$(ACCOUNT_ENV_DIR)" "$(ROOT_RUNNER)" account $(ACCOUNT_ENV) plan -input=false '
+            '-out="$$guard_tmp/account.tfplan" >/dev/null 2>&1)') in guard
+    assert 'guard_tmp="$$(mktemp -d "$${TMPDIR:-/tmp}/genierails-account-guard.XXXXXX")" || exit 1; chmod 700' in guard
+    assert 'trap \'rm -rf "$$guard_tmp"\' EXIT' in guard
+    # The probe that decides the refusal saves nothing.
+    assert ('plan -input=false -detailed-exitcode >/dev/null; status=$$?; set -e;') in guard
+    assert guard.index("status=$$?") < guard.index("guard_tmp=")
     assert re.findall(tf_out, roots) == ['-out="$$plan_dir/account.tfplan"',
                                          '-out="$$plan_dir/workspace.tfplan");']
     assert re.findall(tf_out, account_plan) == ['-out="$$plan_dir/account.tfplan");']

@@ -1553,7 +1553,7 @@ def _forget_classification_configs(env: str) -> bool:
     return ok
 
 
-def _try_destroy(env: str) -> bool:
+def _try_destroy(env: str, confirm_destroy: bool = False) -> bool:
     """Destroy Terraform resources for env if state exists; False when that failed.
 
     Passes -lock=false so that a stale advisory lock left by a previously
@@ -1567,7 +1567,9 @@ def _try_destroy(env: str) -> bool:
     (_forget_classification_configs): their prevent_destroy would otherwise
     make every destroy of a classified env refuse at plan time. A failed
     destroy is printed here; callers that must not leave resources behind
-    (champion teardown) fail on the returned False.
+    (champion teardown) fail on the returned False. confirm_destroy passes
+    CONFIRM_DESTROY=<env>, which make destroy needs for a deterministic
+    promoted env (release_gate.py destroy-guard).
     """
     state    = ENVS_DIR / env / "terraform.tfstate"
     da_state = ENVS_DIR / env / "data_access" / "terraform.tfstate"
@@ -1578,7 +1580,8 @@ def _try_destroy(env: str) -> bool:
         return True
     _step(f"Destroying {env} Terraform resources")
     forgotten = _forget_classification_configs(env)
-    result = _make(f"destroy", f"ENV={env}", "DESTROY_FLAGS=-lock=false -refresh=false", check=False)
+    confirm = (f"CONFIRM_DESTROY={env}",) if confirm_destroy else ()
+    result = _make(f"destroy", f"ENV={env}", "DESTROY_FLAGS=-lock=false -refresh=false", *confirm, check=False)
     _clear_apply_fingerprints(ENVS_DIR / env, ENVS_DIR / env / "data_access")
     if result.returncode:
         print(f"  {_red('FAIL')}  make destroy ENV={env} failed (exit {result.returncode}); "
@@ -6979,8 +6982,174 @@ def _report_leftover_tag_policies() -> None:
     print(f"\n{bar}\n  {_red('LEFTOVER')}: the account-layer destroy did not remove "
           f"{len(leftover)} tag policy/ies still in\n  {ENVS_DIR / 'account' / 'terraform.tfstate'}:\n"
           + "".join(f"    - {key}\n" for key in leftover)
-          + f"  They were NOT deleted directly. Clean up manually, e.g. "
-          f"make destroy ENV=account.\n{bar}")
+          + f"  They were NOT deleted directly. Clean up manually from that state, e.g. "
+          f"make destroy ENV=account (it refuses while a deterministic env exists; then "
+          f"scripts/terraform_layer.sh account account destroy -target=<address>).\n{bar}")
+
+
+# ── The champion's account layer (shared, account-wide) ──────────────────────
+#
+# Off a terminal a deterministic rehearse never asks about the account layer: it
+# refuses a non-empty account plan (_guard-account-plan-empty). The scripted
+# flow (examples/dev_to_prod/DETAILS.md "CI / scripted") is make account-plan,
+# get it approved, make apply-account, then make rehearse. On a fresh repo the
+# account config the plan reads (envs/account/abac.auto.tfvars) is written by
+# the env's split, so the champion runs make promote ENV=dev first (REFERENCE.md:
+# "on a fresh repo run make promote ENV=<env> first: it writes that file").
+#
+# What it applies is account-wide on a SHARED account. The champion consumes its
+# run-suffixed tier groups (manage_groups is never true: no group or membership
+# is created), so the only resource it may create is the tag policy, and its key
+# is the canonical, un-suffixed gr_treatment (the product hardcodes it; there is
+# no config to run-scope it). So before planning, every desired tag-policy key
+# that this run's account state doesn't already hold must be ABSENT live; a key
+# someone else owns refuses the scenario (nothing is planned, applied, adopted
+# or deleted). The manifest must only create; teardown destroys exactly the
+# keys this run proved absent and then created, through its own Terraform state.
+CHAMPION_ACCOUNT_ACTIONS = frozenset({"create", "no-op", "read"})
+
+
+def _tag_policy_keys(config: dict) -> set[str]:
+    policies = config.get("tag_policies") or []
+    if policies and isinstance(policies[0], list):
+        policies = policies[0]
+    keys = set()
+    for policy in policies:
+        key = (policy or {}).get("key", "") if isinstance(policy, dict) else ""
+        key = key[0] if isinstance(key, list) and key else key
+        if key:
+            keys.add(str(key))
+    return keys
+
+
+def _live_tag_policy_keys(auth_file: Path, keys: set[str]) -> set[str]:
+    """Which of ``keys`` already exist as tag policies in the account (raises when it can't tell)."""
+    if not keys:
+        return set()
+    from databricks.sdk import WorkspaceClient
+
+    cfg = _load_auth_cfg(auth_file)
+    _s = lambda v: (v[0] if isinstance(v, list) else (v or "")).strip()
+    w = WorkspaceClient(
+        host=_s(cfg.get("databricks_workspace_host", "")),
+        client_id=_s(cfg.get("databricks_client_id", "")),
+        client_secret=_s(cfg.get("databricks_client_secret", "")),
+    )
+    return {tp.tag_key for tp in w.tag_policies.list_tag_policies() if getattr(tp, "tag_key", None) in keys}
+
+
+def _champion_account_preflight(auth_file: Path, dev_env: str, run_groups: list[str]) -> list[str]:
+    """Refuse unless the account layer only consumes this run's groups and creates tag policies nobody owns.
+
+    Returns the tag-policy keys this run will create (absent live, not in its state).
+    """
+    account_dir = ENVS_DIR / "account"
+    account_file = account_dir / "abac.auto.tfvars"
+    if not account_file.is_file():
+        raise AssertionError(f"make promote ENV={dev_env} wrote no {account_file}; nothing to plan")
+    for env_file in (ENVS_DIR / dev_env / "env.auto.tfvars", account_dir / "env.auto.tfvars"):
+        if env_file.is_file() and _load_tfvars(env_file).get("manage_groups") is True:
+            raise AssertionError(f"{env_file} sets manage_groups = true: the champion must consume its groups, "
+                                 "never create account groups or memberships on the shared account")
+    config = _load_tfvars(account_file)
+    groups = config.get("groups") or {}
+    if isinstance(groups, list):
+        groups = groups[0] if groups else {}
+    foreign = sorted(set(groups) - set(run_groups))
+    if foreign:
+        raise AssertionError(f"the account config names groups this run did not create: {foreign} "
+                             f"(this run's: {sorted(run_groups)}); refusing to plan the shared account layer")
+    keys = _tag_policy_keys(config)
+    in_state = _account_state_tag_policy_keys()
+    new_keys = sorted(keys - in_state)
+    try:
+        live = _live_tag_policy_keys(auth_file, set(new_keys))
+    except Exception as exc:
+        raise AssertionError(f"cannot list the account's tag policies to prove {new_keys} are not someone "
+                             f"else's ({exc}); refusing to apply the shared account layer") from exc
+    if live:
+        raise AssertionError(
+            f"tag polic{'y' if len(live) == 1 else 'ies'} {sorted(live)} already exist(s) in the shared account and "
+            f"{'is' if len(live) == 1 else 'are'} not in this run's account Terraform state, so this run did not "
+            "create it: the champion will not plan, adopt, change or delete it (its key is the canonical, "
+            "un-suffixed gr_treatment, which other runs or teams on this account may own). Nothing was applied. "
+            "Run the champion in an account where the key is absent, or have its owner remove it.")
+    print(f"  {_green('PASS')}  account preflight: consumes only this run's groups {sorted(groups)}; "
+          f"tag polic{'y' if len(new_keys) == 1 else 'ies'} to create {new_keys} absent live"
+          + (f"; already in this run's state: {sorted(keys & in_state)}" if keys & in_state else ""))
+    return new_keys
+
+
+def _champion_apply_account(auth_file: Path, dev_env: str, run_groups: list[str],
+                            checkout: "ChampionCheckout", created_tag_policies: list[str]) -> None:
+    """Dev step 4's scripted account step: promote (writes the account config), account-plan, apply-account.
+
+    ``created_tag_policies`` (teardown's list) gets the keys to create before
+    anything is applied, so a partial apply is still torn down.
+    """
+    _champion_make("promote", f"ENV={dev_env}")
+    checkout.require_clean(f"after make promote ENV={dev_env} (account-plan needs a clean checkout)")
+    new_keys = _champion_account_preflight(auth_file, dev_env, run_groups)
+    plan = _champion_make("account-plan", capture=True)
+    manifests = _MANIFEST_LINE.findall(plan.stdout or "")
+    if not manifests:
+        raise AssertionError("make account-plan printed no 'Manifest (immutable):' path")
+    manifest_path = Path(manifests[-1].strip("'\""))
+    manifest = json.loads(manifest_path.read_text())
+    counts = ((manifest.get("plan") or {}).get("summary") or {}).get("resource_changes") or {}
+    unsafe = sorted(set(counts) - CHAMPION_ACCOUNT_ACTIONS)
+    if unsafe or counts.get("create", 0) > len(new_keys):
+        raise AssertionError(
+            f"the account manifest {manifest_path} plans {counts}; the champion may only create its "
+            f"{len(new_keys)} new tag polic{'y' if len(new_keys) == 1 else 'ies'} {new_keys} on the shared account. "
+            "Nothing was applied.")
+    if not (manifest.get("plan") or {}).get("changes") and not any(
+            e.get("added") or e.get("removed") for e in manifest.get("tag_sync") or []):
+        print("  account-plan: nothing to apply (the account layer already matches)")
+        return
+    created_tag_policies.extend(k for k in new_keys if k not in created_tag_policies)
+    _champion_make("apply-account", f"MANIFEST={manifest_path}")
+
+
+def _destroy_account_tag_policies(addresses: list[str]) -> int:
+    """`terraform destroy -target=<address>...` of the account root through the layer runner make uses."""
+    shared = _active_cloud_root().parent / "shared"
+    result = subprocess.run(
+        [str(shared / "scripts" / "terraform_layer.sh"), "account", "account", "destroy", "-auto-approve",
+         "-lock=false", "-refresh=false", *(f"-target={a}" for a in addresses)],
+        cwd=_active_cloud_root(), stdout=None, stderr=subprocess.STDOUT, text=True,
+        env=dict(os.environ, LAYER_ENV_DIR=str(ENVS_DIR / "account"), ENVS_DIR=str(ENVS_DIR)),
+    )
+    return result.returncode
+
+
+def _champion_destroy_account(created_tag_policies: list[str]) -> bool:
+    """Destroy exactly the tag policies this run created, from its own account state; False on failure.
+
+    make destroy ENV=account refuses while a deterministic env exists (account
+    changes go through the manifest flow, which never deletes a tag policy), so
+    teardown destroys through the layer runner, targeted at the keys this run
+    proved absent and then created. Nothing else in the account state (and no
+    tag policy this run did not create) is touched; leftovers are reported.
+    """
+    state = ENVS_DIR / "account" / "terraform.tfstate"
+    try:
+        addresses = _state_resource_addresses(state, "databricks_tag_policy")
+    except (OSError, ValueError) as exc:
+        print(f"  {_red('FAIL')}  cannot read {state} for this run's tag policies: {exc}")
+        return False
+    owned = {json.dumps(key) for key in created_tag_policies}
+    targets = [a for a in addresses if a.endswith("]") and a[a.rindex("[") + 1:-1] in owned]
+    if not targets:
+        _clear_apply_fingerprints(ENVS_DIR / "account")
+        return True
+    _step(f"Destroying this run's account tag policies: {targets}")
+    code = _destroy_account_tag_policies(targets)
+    _clear_apply_fingerprints(ENVS_DIR / "account")
+    if code:
+        print(f"  {_red('FAIL')}  destroying {targets} failed (exit {code}); they may still exist "
+              f"(state: {state})")
+    return code == 0
 
 
 def _class_tag_rows(auth_file: Path, warehouse_id: str, catalog: str) -> list[list]:
@@ -7098,7 +7267,13 @@ def scenario_champion(
        3. make generate ENV=dev MODE=genie GENERATE_ARGS='--groups "..."' once;
           tables discovered from the agent alone; access_tier_groups persisted.
        4. make enable-classification ENV=dev (+ auto-tagging), wait for class.*.
-       5. make generate ENV=dev (no --groups); commit; make rehearse ENV=dev
+       5. make generate ENV=dev (no --groups); commit; the scripted account
+          step (off a terminal rehearse refuses a non-empty account plan):
+          make promote ENV=dev (writes envs/account/abac.auto.tfvars), a
+          shared-account preflight (only this run's groups, consumed; each new
+          tag-policy key, gr_treatment, absent live: one someone else owns
+          refuses), make account-plan (its manifest may only create), make
+          apply-account MANIFEST=<it>; then make rehearse ENV=dev
           (no key flag: verify-access picks a key per table; it prints rather
           than saves them, and the tree stays the rehearsed commit).
        6. make setup ENV=prod; set its deployer, tiers and catalog_map; make
@@ -7113,8 +7288,10 @@ def scenario_champion(
        8. make maintain ENV=prod from the released commit, clean; the
           coverage check still passes.
        9. Teardown (always, unless --keep-data): classification configs are
-          removed from state first (prevent_destroy), and a failed destroy
-          fails the scenario after the rest of teardown ran.
+          removed from state first (prevent_destroy); prod is destroyed with
+          CONFIRM_DESTROY=prod; the account tag policies this run created are
+          destroyed from its own account state (never one it didn't create);
+          a failed destroy fails the scenario after the rest of teardown ran.
     """
     _banner("Scenario: champion — dev → prod CHAMPION flow (setup → release → maintain)")
     dev_env, prod_env = "dev", "prod"
@@ -7131,6 +7308,7 @@ def scenario_champion(
 
     _ensure_packages()
     created_groups: dict[str, str] = {}
+    created_tag_policies: list[str] = []  # account tag policies this run proved absent, then applied
     dev_space_id = ""
     resolved_wh = warehouse_id
     # The checkout cleans up after itself; everything from the preamble on is inside the
@@ -7232,7 +7410,8 @@ def scenario_champion(
             _wait_for_class_tags(auth_file, resolved_wh, DEV_FIN_CAT)
 
             # ── 5. Draft rules + rehearse ────────────────────────────────────────
-            _champion_phase(5, "make generate ENV=dev (no --groups) + make rehearse ENV=dev")
+            _champion_phase(5, "make generate ENV=dev (no --groups); account-plan + apply-account; "
+                               "make rehearse ENV=dev")
             _champion_make("generate", f"ENV={dev_env}", retries=3)
             gen_abac = dev_dir / "generated" / "abac.auto.tfvars"
             _assert_file_exists(gen_abac, "dev generated/abac.auto.tfvars")
@@ -7242,6 +7421,9 @@ def scenario_champion(
 
             # rehearse reads the commit (clean check, receipt): commit what dev authored, as in a PR.
             rehearsed = checkout.commit("dev: setup, agent, generated rules")
+            # Off a terminal rehearse refuses a non-empty account plan, so apply the account layer
+            # first, as a scripted user does (DETAILS.md "CI / scripted"; make setup's step list).
+            _champion_apply_account(auth_file, dev_env, tier_groups, checkout, created_tag_policies)
             result = _champion_make(
                 "rehearse", f"ENV={dev_env}", capture=True, retries=1, retry_delay_seconds=120,
             )
@@ -7362,7 +7544,7 @@ def scenario_champion(
                       f"Genie agent {dev_space_id or '(none)'} in place")
             else:
                 failures = _champion_teardown(auth_file, dev_env, prod_env, dev_space_id,
-                                              created_groups, resolved_wh)
+                                              created_groups, resolved_wh, created_tag_policies)
                 if failures:
                     message = ("champion teardown failed: " + "; ".join(failures)
                                + ". Live resources may remain; their Terraform state is kept in the test "
@@ -7376,11 +7558,13 @@ def scenario_champion(
 
 
 def _champion_teardown(auth_file: Path, dev_env: str, prod_env: str, dev_space_id: str,
-                       created_groups: dict[str, str], warehouse_id: str) -> list[str]:
+                       created_groups: dict[str, str], warehouse_id: str,
+                       created_tag_policies: list[str] = ()) -> list[str]:
     """Every champion teardown step, each attempted even when an earlier one failed; what failed.
 
-    Tag policies are removed only by destroying this run's own account-layer
-    Terraform state; any it leaves behind are reported.
+    Tag policies are removed only by destroying, from this run's own account-layer
+    Terraform state, the ones this run created (_champion_destroy_account); any
+    left in that state are reported, never deleted directly.
     """
     failures: list[str] = []
 
@@ -7394,9 +7578,11 @@ def _champion_teardown(auth_file: Path, dev_env: str, prod_env: str, dev_space_i
         if ok is False:
             failures.append(label)
 
-    attempt(f"make destroy ENV={prod_env}", _try_destroy, prod_env)
+    # prod is a deterministic promoted env: make destroy asks for CONFIRM_DESTROY=prod.
+    attempt(f"make destroy ENV={prod_env}", _try_destroy, prod_env, confirm_destroy=True)
     attempt(f"make destroy ENV={dev_env}", _try_destroy, dev_env)
-    attempt("make destroy ENV=account", _try_destroy_account)
+    attempt(f"destroy this run's account tag policies {list(created_tag_policies)}",
+            _champion_destroy_account, list(created_tag_policies))
     attempt("leftover tag policy report", _report_leftover_tag_policies)
     if dev_space_id:
         attempt(f"delete Genie agent {dev_space_id}", _delete_genie_space_via_api, auth_file, dev_space_id)
